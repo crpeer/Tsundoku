@@ -36,9 +36,11 @@ internal object ReaderScript {
         vwDp: Int,
         vhDp: Int,
         density: Float,
+        vertical: Boolean = false,
     ): String =
         TEMPLATE
             .replace("__PAGED__", if (paged) "true" else "false")
+            .replace("__VERTICAL__", if (vertical) "true" else "false")
             .replace("__PAD__", padPx.coerceIn(0, 80).toString())
             .replace("__VW__", vwDp.coerceAtLeast(80).toString())
             .replace("__VH__", vhDp.coerceAtLeast(80).toString())
@@ -48,6 +50,7 @@ internal object ReaderScript {
 (function () {
   var B = window.TsundokuBridge || null;
   var PAGED = __PAGED__;
+  var VERTICAL = __VERTICAL__;
   var PAD = __PAD__;
   if (window.__tsu) { try { window.__tsu.remount(); } catch (e) {} return; }
   if (window.__tsuLoaded) return;
@@ -59,6 +62,8 @@ internal object ReaderScript {
   var ready = false;
   var lastVw = -1;
   var lastVh = -1;
+  var verticalScrollModelKnown = false;
+  var verticalPositiveScroll = false;
 
   var CFG_VW = __VW__;
   var CFG_VH = __VH__;
@@ -76,13 +81,30 @@ internal object ReaderScript {
 
   function pos() {
     if (PAGED) return Math.abs(document.documentElement.scrollLeft);
+    if (VERTICAL) {
+      var root = document.documentElement;
+      var x = (typeof window.scrollX === 'number' && !isNaN(window.scrollX))
+        ? window.scrollX
+        : (root ? root.scrollLeft : 0);
+      if (verticalScrollModelKnown && verticalPositiveScroll) {
+        return Math.max(0, maxScroll - x);
+      }
+      return Math.max(0, Math.abs(x || 0));
+    }
     return window.scrollY;
   }
 
   function scrollToPos(p) {
     var v = Math.max(0, Math.min(p, maxScroll));
-    if (PAGED) document.documentElement.scrollLeft = v;
-    else window.scrollTo(0, v);
+    if (PAGED) {
+      document.documentElement.scrollLeft = v;
+    } else if (VERTICAL) {
+      var x = verticalPositiveScroll ? Math.max(0, maxScroll - v) : -v;
+      window.scrollTo(x, 0);
+      if (document.documentElement) document.documentElement.scrollLeft = x;
+    } else {
+      window.scrollTo(0, v);
+    }
   }
 
   /**
@@ -134,6 +156,17 @@ internal object ReaderScript {
     if (PAGED) {
       maxScroll = Math.max(0, el.scrollWidth - (el.clientWidth || W));
       pages = Math.max(1, Math.ceil((el.scrollWidth - 1) / Math.max(1, step)));
+    } else if (VERTICAL) {
+      maxScroll = Math.max(0, el.scrollWidth - (el.clientWidth || W));
+      if (!verticalScrollModelKnown && maxScroll > 0) {
+        var x = (typeof window.scrollX === 'number' && !isNaN(window.scrollX))
+          ? window.scrollX
+          : (el.scrollLeft || 0);
+        // vertical-rl 在不同 Chromium 版本里可能是 0→-max，也可能从 +max 起步。
+        verticalPositiveScroll = x > maxScroll * 0.5;
+        verticalScrollModelKnown = true;
+      }
+      pages = 1;
     } else {
       maxScroll = Math.max(0, el.scrollHeight - H);
       pages = 1;
@@ -243,11 +276,12 @@ internal object ReaderScript {
   /** 全书搜索跳转：找到文字、选中它，并把视口滚过去。 */
   function findAndScroll(text) {
     if (!text) return 'false';
+    var needle = String(text).toLowerCase();
     var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
     var node = null;
     var found = null;
     while ((node = walker.nextNode())) {
-      var idx = node.nodeValue ? node.nodeValue.indexOf(text) : -1;
+      var idx = node.nodeValue ? node.nodeValue.toLowerCase().indexOf(needle) : -1;
       if (idx >= 0) { found = { n: node, i: idx }; break; }
     }
     if (!found) return 'false';
@@ -260,6 +294,8 @@ internal object ReaderScript {
     if (PAGED) {
       var target = Math.max(0, pos() + rect.left - 20);
       scrollToPos(Math.floor(target / Math.max(1, step)) * step);
+    } else if (VERTICAL) {
+      scrollToPos(Math.max(0, pos() + rect.left - 20));
     } else {
       window.scrollTo(0, Math.max(0, window.scrollY + rect.top - 80));
     }

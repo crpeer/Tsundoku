@@ -47,11 +47,14 @@ class LibraryRepository(
         bookDao.findBySourceUrl(sourceId, url)?.toModel()
 
     suspend fun insertBook(book: BookEntity, chapters: List<ChapterEntity>): Long {
-        val id = bookDao.insert(book)
-        if (chapters.isNotEmpty()) {
-            chapterDao.insertAll(chapters.mapIndexed { position, chapter ->
-                chapter.copy(bookId = id, idx = if (chapter.idx >= 0) chapter.idx else position)
-            })
+        var id = 0L
+        transaction {
+            id = bookDao.insert(book)
+            if (chapters.isNotEmpty()) {
+                chapterDao.insertAll(chapters.mapIndexed { position, chapter ->
+                    chapter.copy(bookId = id, idx = if (chapter.idx >= 0) chapter.idx else position)
+                })
+            }
         }
         return id
     }

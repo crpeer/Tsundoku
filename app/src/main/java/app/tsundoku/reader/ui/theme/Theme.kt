@@ -1,5 +1,8 @@
 package app.tsundoku.reader.ui.theme
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -9,8 +12,12 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 
 // Fallback palette (no dynamic color support): Material 3 baseline tones so the app
 // still looks like a stock Android app on API 26–30.
@@ -66,9 +73,44 @@ fun TsundokuTheme(
         darkTheme -> DarkColors
         else -> LightColors
     }
+    val view = LocalView.current
+    val systemBarBackground = colorScheme.background
+    val useDarkSystemBarIcons = !darkTheme
+    DisposableEffect(view, systemBarBackground, useDarkSystemBarIcons) {
+        if (!view.isInEditMode) {
+            view.context.findActivity()?.let {
+                applySystemBarColors(it, systemBarBackground, useDarkSystemBarIcons)
+            }
+        }
+        onDispose {}
+    }
     MaterialTheme(
         colorScheme = colorScheme,
         typography = Typography(),
         content = content,
     )
+}
+
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/**
+ * 让系统状态栏/导航栏背景和图标明暗跟随当前页面，而不是固定继承启动主题。
+ * [useDarkIcons] 为 true 表示浅色背景上使用深色图标。
+ */
+@Suppress("DEPRECATION")
+internal fun applySystemBarColors(
+    activity: Activity,
+    background: Color,
+    useDarkIcons: Boolean,
+) {
+    val window = activity.window
+    val controller = WindowCompat.getInsetsController(window, window.decorView)
+    window.statusBarColor = background.toArgb()
+    window.navigationBarColor = background.toArgb()
+    controller.isAppearanceLightStatusBars = useDarkIcons
+    controller.isAppearanceLightNavigationBars = useDarkIcons
 }

@@ -264,5 +264,5 @@ files/meta/<id>.json             或写到上面目录里的 meta.json（设置�
 - [ ] 书库分类 / 标签、排序
 - [ ] 章节离线下载与批量缓存
 - [ ] 阅读器：翻页动画、行距/边距、TTS
-- [ ] 从文件管理器「用积读打开」（manifest 已声明意图，逻辑待接入）
+- [x] 从文件管理器「用积读打开」（EPUB / TXT / PDF 自动导入并进入阅读器）
 - [ ] GitHub 建仓并 push（本地已就绪，`local.properties` 已被忽略）

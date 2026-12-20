@@ -87,10 +87,12 @@ class BookDetailViewModel(
         val busy: Boolean = false,
         val message: String? = null,
         val addedBookId: Long? = null,
+        val pendingOpenBookId: Long? = null,
     )
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
+    private var observingBookId: Long? = null
 
     init {
         when {
@@ -100,14 +102,16 @@ class BookDetailViewModel(
         }
     }
 
-    private fun observeLibraryBook() {
+    private fun observeLibraryBook(targetId: Long = bookId) {
+        if (targetId <= 0 || observingBookId == targetId) return
+        observingBookId = targetId
         viewModelScope.launch {
-            container.library.book(bookId).collect { book ->
+            container.library.book(targetId).collect { book ->
                 _state.update { it.copy(book = book, loading = false) }
             }
         }
         viewModelScope.launch {
-            container.library.chapters(bookId).collect { chapters ->
+            container.library.chapters(targetId).collect { chapters ->
                 _state.update { it.copy(chapters = chapters) }
             }
         }
@@ -139,13 +143,17 @@ class BookDetailViewModel(
                             read = false,
                         )
                     },
-                    error = if (chapterItems.isEmpty()) "没有解析到章节目录" else null,
+                    error = if (source.info.type != SourceType.OPDS && chapterItems.isEmpty()) {
+                        "没有解析到章节目录"
+                    } else {
+                        null
+                    },
                 )
             }
         }
     }
 
-    fun addToLibrary() {
+    fun addToLibrary(openAfterAdd: Boolean = true) {
         val target = remote ?: return
         val current = _state.value
         if (current.busy) return
@@ -196,10 +204,28 @@ class BookDetailViewModel(
                     )
                 }
             }
-            result.onSuccess { id ->
-                _state.update { it.copy(busy = false, addedBookId = id, message = "已加入书架") }
-            }.onFailure { error ->
-                _state.update { it.copy(busy = false, message = "加入失败：${error.message}") }
+            val id = result.getOrNull()
+            if (id == null) {
+                _state.update {
+                    it.copy(
+                        busy = false,
+                        message = "加入失败：${result.exceptionOrNull()?.message}",
+                    )
+                }
+                return@launch
+            }
+            val addedBook = runCatching { container.library.bookOnce(id) }.getOrNull()
+            val addedChapters = runCatching { container.library.chaptersOnce(id) }.getOrNull()
+            observeLibraryBook(id)
+            _state.update {
+                it.copy(
+                    busy = false,
+                    book = addedBook ?: it.book,
+                    chapters = addedChapters ?: it.chapters,
+                    addedBookId = id,
+                    pendingOpenBookId = if (openAfterAdd) id else null,
+                    message = "已加入书架",
+                )
             }
         }
     }
@@ -242,8 +268,20 @@ class BookDetailViewModel(
         val id = _state.value.book?.id ?: _state.value.addedBookId ?: return
         viewModelScope.launch {
             container.library.delete(id)
-            _state.update { it.copy(book = null, message = "已从书架移除") }
+            _state.update {
+                it.copy(
+                    book = null,
+                    chapters = emptyList(),
+                    addedBookId = null,
+                    pendingOpenBookId = null,
+                    message = "已从书架移除",
+                )
+            }
         }
+    }
+
+    fun consumeOpenReader() {
+        _state.update { it.copy(pendingOpenBookId = null) }
     }
 
     fun consumeMessage() {
@@ -270,8 +308,10 @@ fun BookDetailScreen(
         }
     }
 
-    LaunchedEffect(state.addedBookId) {
-        state.addedBookId?.let { onRead(it, -1) }
+    LaunchedEffect(state.pendingOpenBookId) {
+        val id = state.pendingOpenBookId ?: return@LaunchedEffect
+        viewModel.consumeOpenReader()
+        onRead(id, -1)
     }
 
     val book = state.book
@@ -380,14 +420,14 @@ fun BookDetailScreen(
                         }
                     } else {
                         Button(
-                            onClick = viewModel::addToLibrary,
+                            onClick = { viewModel.addToLibrary(openAfterAdd = true) },
                             modifier = Modifier.weight(1f),
                         ) {
                             Icon(Icons.Outlined.Download, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
                             Text("加入书架并阅读")
                         }
-                        OutlinedButton(onClick = viewModel::addToLibrary) {
+                        OutlinedButton(onClick = { viewModel.addToLibrary(openAfterAdd = false) }) {
                             Text("仅加入书架")
                         }
                     }
@@ -422,7 +462,11 @@ fun BookDetailScreen(
                             .fillMaxWidth()
                             .clickable {
                                 val id = book?.id ?: state.addedBookId
-                                if (id != null) onRead(id, chapter.index) else viewModel.addToLibrary()
+                                if (id != null) {
+                                    onRead(id, chapter.index)
+                                } else {
+                                    viewModel.addToLibrary(openAfterAdd = true)
+                                }
                             }
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,

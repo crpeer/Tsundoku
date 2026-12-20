@@ -33,10 +33,14 @@ class BookImporter(
     suspend fun importUri(uri: Uri, displayName: String? = null): Long = withContext(Dispatchers.IO) {
         val name = sanitize(displayName ?: queryDisplayName(uri) ?: "未命名书籍.txt")
         val temp = File(context.cacheDir, "import-${UUID.randomUUID()}-$name")
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            temp.outputStream().use { output -> input.copyTo(output) }
-        } ?: throw IOException("无法读取所选文件")
-        importFile(temp, name)
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                temp.outputStream().use { output -> input.copyTo(output) }
+            } ?: throw IOException("无法读取所选文件")
+            importFile(temp, name)
+        } finally {
+            temp.delete()
+        }
     }
 
     suspend fun importFile(file: File, name: String): Long = withContext(Dispatchers.IO) {
@@ -57,7 +61,6 @@ class BookImporter(
             folder.deleteRecursively()
             throw error
         }
-        if (file.parentFile == context.cacheDir) file.delete()
         syncer.sync(bookId)
         bookId
     }
@@ -76,12 +79,17 @@ class BookImporter(
         }
         val extension = if (format == BookFormat.EPUB) "epub" else "pdf"
         val folder = storage.bookFolder(title)
-        val local = File(folder, "book.$extension")
-        network.download(url, local, onProgress = onProgress)
-        val bookId = if (format == BookFormat.EPUB) {
-            importEpub(local, folder, title)
-        } else {
-            importPdf(local, folder, title)
+        val bookId = try {
+            val local = File(folder, "book.$extension")
+            network.download(url, local, onProgress = onProgress)
+            if (format == BookFormat.EPUB) {
+                importEpub(local, folder, title)
+            } else {
+                importPdf(local, folder, title)
+            }
+        } catch (error: Throwable) {
+            folder.deleteRecursively()
+            throw error
         }
         library.updateMeta(
             bookId = bookId,

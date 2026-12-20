@@ -87,6 +87,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -104,11 +105,14 @@ import app.tsundoku.reader.data.prefs.ReaderTapZone
 import app.tsundoku.reader.data.prefs.ReaderSettings
 import app.tsundoku.reader.data.prefs.ReaderTheme
 import app.tsundoku.reader.data.prefs.ReaderWritingMode
+import app.tsundoku.reader.data.repo.ChapterTextSearch
 import app.tsundoku.reader.di.AppContainer
 import app.tsundoku.reader.domain.model.Book
 import app.tsundoku.reader.domain.model.BookFormat
 import app.tsundoku.reader.domain.model.Chapter
 import app.tsundoku.reader.ui.common.appViewModel
+import app.tsundoku.reader.ui.theme.applySystemBarColors
+import app.tsundoku.reader.ui.theme.findActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -240,6 +244,7 @@ class ReaderViewModel(
 
     private var loadJob: Job? = null
     private var saveJob: Job? = null
+    private var searchJob: Job? = null
     private var currentOffset = 0
 
     /** 下一次加载章节时要用的相对位置，消费一次就清空。 */
@@ -522,24 +527,25 @@ class ReaderViewModel(
         val current = book.value ?: return
         val q = query.trim()
         if (q.isEmpty()) {
+            searchJob?.cancel()
             _searchResults.value = emptyList()
             return
         }
-        viewModelScope.launch {
-            val rows = container.library.searchChapters(current.id, q)
-            _searchResults.value = rows.mapNotNull { row ->
-                val content = row.content ?: return@mapNotNull null
-                val at = content.indexOf(q)
-                if (at < 0) return@mapNotNull null
-                val start = (at - 30).coerceAtLeast(0)
-                val end = (at + q.length + 60).coerceAtMost(content.length)
-                SearchHit(
-                    chapterIndex = row.idx,
-                    chapterTitle = row.title,
-                    snippet = content.substring(start, end).replace('\n', ' '),
-                    query = q,
-                )
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            delay(180)
+            val hits = withContext(Dispatchers.IO) {
+                val allChapters = container.library.chaptersOnce(current.id)
+                ChapterTextSearch.search(allChapters, q).map { match ->
+                    SearchHit(
+                        chapterIndex = match.chapterIndex,
+                        chapterTitle = match.chapterTitle,
+                        snippet = match.snippet,
+                        query = q,
+                    )
+                }
             }
+            _searchResults.value = hits
         }
     }
 
@@ -726,6 +732,35 @@ fun ReaderScreen(
     val readerFg = Color(android.graphics.Color.parseColor(readerTheme.fg))
     val themedChrome = !isPdf && current != null
     val scope = rememberCoroutineScope()
+    val view = LocalView.current
+    val appSystemBarBackground = MaterialTheme.colorScheme.background
+    val appUsesDarkSystemBarIcons = !isSystemInDarkTheme()
+
+    DisposableEffect(
+        view,
+        readerBg,
+        themedChrome,
+        appSystemBarBackground,
+        appUsesDarkSystemBarIcons,
+    ) {
+        val activity = view.context.findActivity()
+        if (!view.isInEditMode && themedChrome && activity != null) {
+            applySystemBarColors(
+                activity = activity,
+                background = readerBg,
+                useDarkIcons = readerTheme != ReaderTheme.DARK,
+            )
+        }
+        onDispose {
+            if (!view.isInEditMode && themedChrome && activity != null) {
+                applySystemBarColors(
+                    activity = activity,
+                    background = appSystemBarBackground,
+                    useDarkIcons = appUsesDarkSystemBarIcons,
+                )
+            }
+        }
+    }
 
     DisposableEffect(settings.volumeKeys, isPdf) {
         ReaderKeyEvents.handler = if (settings.volumeKeys && !isPdf) {
@@ -787,7 +822,10 @@ fun ReaderScreen(
                                 "第 ${pdfPage + 1} / ${current?.pageCount ?: 0} 页"
                             } else {
                                 val base = "${index + 1} / ${chapters.size}"
-                                if (settings.layout == ReaderLayout.PAGED) {
+                                if (
+                                    settings.layout == ReaderLayout.PAGED &&
+                                    settings.writingMode != ReaderWritingMode.VERTICAL
+                                ) {
                                     "$base · 第 ${pageInfo.first + 1} / ${pageInfo.second} 页"
                                 } else {
                                     base
@@ -1743,6 +1781,7 @@ private fun ChapterView(
                         vwDp = viewWidthPx,
                         vhDp = viewHeightPx,
                         density = density,
+                        vertical = vertical,
                     )
                     loadContent(
                         web = web,
@@ -1855,23 +1894,19 @@ private fun jsStringLiteral(value: String): String {
             )
         }
 
-        html != null -> web.loadDataWithBaseURL(
-            null,
-            "<!doctype html><html><head><meta charset=\"utf-8\">$meta<style>$style</style></head>" +
-                "<body>$html<script>$script</script></body></html>",
-            "text/html",
-            "utf-8",
-            null,
-        )
+        html != null -> {
+            val safeHtml = sanitizeFragmentForScript(html)
+            web.loadDataWithBaseURL(
+                null,
+                "<!doctype html><html><head><meta charset=\"utf-8\">$meta<style>$style</style></head>" +
+                    "<body>$safeHtml<script>$script</script></body></html>",
+                "text/html",
+                "utf-8",
+                null,
+            )
+        }
     }
 }
-
-private val SCRIPT_TAG = Regex("(?is)<script\\b[^>]*>.*?</script>|<script\\b[^>]*/>")
-private val INLINE_HANDLER = Regex("(?i)\\s+on[a-z]+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)")
-
-/** 清掉正文自带的脚本与内联事件：分页桥只该被我们自己的脚本调用。 */
-internal fun sanitizeForScript(raw: String): String =
-    raw.replace(SCRIPT_TAG, "").replace(INLINE_HANDLER, "")
 
 /**
  * 阅读器用的 WebView。

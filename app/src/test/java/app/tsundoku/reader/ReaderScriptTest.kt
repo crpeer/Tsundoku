@@ -26,11 +26,13 @@ class ReaderScriptTest {
     @Test
     fun placeholdersAreReplaced() {
         assertFalse(paged.contains("__PAGED__"))
+        assertFalse(paged.contains("__VERTICAL__"))
         assertFalse(paged.contains("__PAD__"))
         assertFalse(paged.contains("__VW__"))
         assertFalse(paged.contains("__VH__"))
         assertFalse(paged.contains("__DPR__"))
         assertTrue(paged.contains("var PAGED = true"))
+        assertTrue(paged.contains("var VERTICAL = false"))
         assertTrue(paged.contains("var PAD = 20"))
         assertTrue(paged.contains("var CFG_VW = 411"))
         assertTrue(paged.contains("var CFG_VH = 624"))
@@ -48,6 +50,21 @@ class ReaderScriptTest {
         )
         assertTrue(scroll.contains("var PAGED = false"))
         assertTrue(scroll.contains("var PAD = 12"))
+    }
+
+    @Test
+    fun verticalBuildUsesHorizontalScrollProgress() {
+        val vertical = ReaderScript.build(
+            paged = false,
+            padPx = 20,
+            vwDp = 411,
+            vhDp = 624,
+            density = 1.75f,
+            vertical = true,
+        )
+        assertTrue(vertical.contains("var VERTICAL = true"))
+        assertTrue(vertical.contains("el.scrollWidth"))
+        assertTrue(vertical.contains("window.scrollTo(x, 0)"))
     }
 
     @Test
