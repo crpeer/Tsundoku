@@ -7,6 +7,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
 
 /** 极简 HTTP 客户端：带 UA、自动补全编码、支持下载。 */
@@ -34,8 +36,15 @@ class NetworkClient {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw IOException("HTTP ${response.code}: $url")
                 val body = response.body
-                val bytes = body?.bytes() ?: ByteArray(0)
-                decode(bytes, body?.contentType())
+                if (body == null) return@use ""
+                val declaredLength = body.contentLength()
+                if (declaredLength > MAX_TEXT_BYTES) {
+                    throw IOException("响应过大：${declaredLength} 字节（上限 $MAX_TEXT_BYTES）")
+                }
+                val bytes = body.byteStream().use { input ->
+                    readLimited(input, MAX_TEXT_BYTES, url)
+                }
+                decode(bytes, body.contentType())
             }
         }
 
@@ -50,24 +59,35 @@ class NetworkClient {
             .header("User-Agent", USER_AGENT)
             .apply { headers.forEach { (k, v) -> header(k, v) } }
             .build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}: $url")
-            val body = response.body ?: throw IOException("Empty body: $url")
-            val total = body.contentLength()
-            dest.parentFile?.mkdirs()
-            body.byteStream().use { input ->
-                dest.outputStream().use { output ->
-                    val buffer = ByteArray(8 * 1024)
-                    var written = 0L
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read == -1) break
-                        output.write(buffer, 0, read)
-                        written += read
-                        onProgress?.invoke(written, total)
+        try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw IOException("HTTP ${response.code}: $url")
+                val body = response.body ?: throw IOException("Empty body: $url")
+                val total = body.contentLength()
+                if (total > MAX_DOWNLOAD_BYTES) {
+                    throw IOException("下载内容过大：${total} 字节（上限 $MAX_DOWNLOAD_BYTES）")
+                }
+                dest.parentFile?.mkdirs()
+                body.byteStream().use { input ->
+                    dest.outputStream().use { output ->
+                        val buffer = ByteArray(8 * 1024)
+                        var written = 0L
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            written += read
+                            if (written > MAX_DOWNLOAD_BYTES) {
+                                throw IOException("下载内容超过上限 $MAX_DOWNLOAD_BYTES 字节")
+                            }
+                            output.write(buffer, 0, read)
+                            onProgress?.invoke(written, total)
+                        }
                     }
                 }
             }
+        } catch (error: Throwable) {
+            dest.delete()
+            throw error
         }
         dest
     }
@@ -92,8 +112,27 @@ class NetworkClient {
     }
 
     companion object {
+        const val MAX_TEXT_BYTES = 16L * 1024 * 1024
+        const val MAX_DOWNLOAD_BYTES = 512L * 1024 * 1024
+
         const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 Tsundoku/0.1"
     }
+}
+
+internal fun readLimited(input: InputStream, maxBytes: Long, source: String): ByteArray {
+    val output = ByteArrayOutputStream(minOf(maxBytes, 64L * 1024).toInt())
+    val buffer = ByteArray(8 * 1024)
+    var total = 0L
+    while (true) {
+        val read = input.read(buffer)
+        if (read == -1) break
+        total += read
+        if (total > maxBytes) {
+            throw IOException("内容过大：$source（上限 $maxBytes 字节）")
+        }
+        output.write(buffer, 0, read)
+    }
+    return output.toByteArray()
 }

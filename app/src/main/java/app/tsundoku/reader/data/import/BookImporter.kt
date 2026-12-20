@@ -33,10 +33,14 @@ class BookImporter(
     suspend fun importUri(uri: Uri, displayName: String? = null): Long = withContext(Dispatchers.IO) {
         val name = sanitize(displayName ?: queryDisplayName(uri) ?: "未命名书籍.txt")
         val temp = File(context.cacheDir, "import-${UUID.randomUUID()}-$name")
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            temp.outputStream().use { output -> input.copyTo(output) }
-        } ?: throw IOException("无法读取所选文件")
-        importFile(temp, name)
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                temp.outputStream().use { output -> input.copyTo(output) }
+            } ?: throw IOException("无法读取所选文件")
+            importFile(temp, name)
+        } finally {
+            temp.delete()
+        }
     }
 
     suspend fun importFile(file: File, name: String): Long = withContext(Dispatchers.IO) {
@@ -57,7 +61,6 @@ class BookImporter(
             folder.deleteRecursively()
             throw error
         }
-        if (file.parentFile == context.cacheDir) file.delete()
         syncer.sync(bookId)
         bookId
     }
@@ -76,12 +79,17 @@ class BookImporter(
         }
         val extension = if (format == BookFormat.EPUB) "epub" else "pdf"
         val folder = storage.bookFolder(title)
-        val local = File(folder, "book.$extension")
-        network.download(url, local, onProgress = onProgress)
-        val bookId = if (format == BookFormat.EPUB) {
-            importEpub(local, folder, title)
-        } else {
-            importPdf(local, folder, title)
+        val bookId = try {
+            val local = File(folder, "book.$extension")
+            network.download(url, local, onProgress = onProgress)
+            if (format == BookFormat.EPUB) {
+                importEpub(local, folder, title)
+            } else {
+                importPdf(local, folder, title)
+            }
+        } catch (error: Throwable) {
+            folder.deleteRecursively()
+            throw error
         }
         library.updateMeta(
             bookId = bookId,
@@ -96,21 +104,9 @@ class BookImporter(
     }
 
     private suspend fun importTxt(file: File, title: String): Long {
-        val drafts = TxtImporter.split(TxtImporter.readText(file))
-        if (drafts.isEmpty()) throw IOException("文件内容为空")
         val now = System.currentTimeMillis()
-        val chapters = drafts.mapIndexed { index, draft ->
-            ChapterEntity(
-                bookId = 0,
-                idx = index,
-                title = draft.title,
-                url = "",
-                content = draft.html,
-                read = false,
-                updatedAt = now,
-            )
-        }
-        return library.insertBook(
+        // 先建书，再边解析边分批写章节，避免把整本书的章节同时放进内存。
+        val bookId = library.insertBook(
             book = BookEntity(
                 title = title.ifBlank { "未命名书籍" },
                 author = null,
@@ -126,8 +122,33 @@ class BookImporter(
                 pageCount = 0,
                 updatedAt = now,
             ),
-            chapters = chapters,
+            chapters = emptyList(),
         )
+        var index = 0
+        val result = try {
+            TxtImporter.import(file) { batch ->
+                val entities = batch.map { draft ->
+                    ChapterEntity(
+                        bookId = bookId,
+                        idx = index++,
+                        title = draft.title,
+                        url = "",
+                        content = draft.html,
+                        read = false,
+                        updatedAt = now,
+                    )
+                }
+                library.saveChapters(bookId, entities)
+            }
+        } catch (error: Throwable) {
+            library.delete(bookId)
+            throw error
+        }
+        if (result.chapterCount == 0) {
+            library.delete(bookId)
+            throw IOException("文件内容为空")
+        }
+        return bookId
     }
 
     private suspend fun importEpub(file: File, folder: File, fallbackTitle: String): Long {

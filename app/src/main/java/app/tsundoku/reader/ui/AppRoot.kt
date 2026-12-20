@@ -1,6 +1,9 @@
 package app.tsundoku.reader.ui
 
 import android.net.Uri
+import android.util.Log
+import android.widget.Toast
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Explore
@@ -17,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -81,8 +85,13 @@ private val topTabs = listOf(
 )
 
 @Composable
-fun AppRoot(container: AppContainer, initialSearchQuery: String? = null) {
+fun AppRoot(
+    container: AppContainer,
+    initialSearchQuery: String? = null,
+    initialImportUri: Uri? = null,
+) {
     val navController = rememberNavController()
+    val context = LocalContext.current
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val showBottomBar = topTabs.any { it.route == currentRoute }
@@ -94,7 +103,26 @@ fun AppRoot(container: AppContainer, initialSearchQuery: String? = null) {
         }
     }
 
+    LaunchedEffect(initialImportUri) {
+        val uri = initialImportUri ?: return@LaunchedEffect
+        runCatching { container.importer.importUri(uri) }
+            .onSuccess { bookId ->
+                navController.navigate(Routes.reader(bookId))
+            }
+            .onFailure { error ->
+                Log.w("TsundokuImport", "Open URI failed: $uri", error)
+                Toast.makeText(
+                    context,
+                    "导入失败：${error.message ?: "无法读取文件"}",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+    }
+
     Scaffold(
+        // 各子页面有自己的 TopAppBar / Scaffold；这里若再消费系统栏 inset，
+        // 会造成双层顶部留白，还会让阅读器的深色背景盖不到状态栏。
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             if (showBottomBar) {
                 NavigationBar {

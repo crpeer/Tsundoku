@@ -4,6 +4,7 @@ import app.tsundoku.reader.data.local.BookDao
 import app.tsundoku.reader.data.local.BookEntity
 import app.tsundoku.reader.data.local.ChapterDao
 import app.tsundoku.reader.data.local.ChapterEntity
+import app.tsundoku.reader.data.local.ChapterSearchRow
 import app.tsundoku.reader.data.local.toModel
 import app.tsundoku.reader.domain.model.Book
 import app.tsundoku.reader.domain.model.Chapter
@@ -27,6 +28,10 @@ class LibraryRepository(
     fun book(id: Long): Flow<Book?> =
         bookDao.observeBook(id).map { it?.toModel() }
 
+    /** 全书搜索：在已缓存的章节正文里查文字。 */
+    suspend fun searchChapters(bookId: Long, query: String): List<ChapterSearchRow> =
+        chapterDao.search(bookId, query)
+
     fun chapters(bookId: Long): Flow<List<Chapter>> =
         chapterDao.observeChapters(bookId).map { list -> list.map { it.toModel() } }
 
@@ -42,11 +47,14 @@ class LibraryRepository(
         bookDao.findBySourceUrl(sourceId, url)?.toModel()
 
     suspend fun insertBook(book: BookEntity, chapters: List<ChapterEntity>): Long {
-        val id = bookDao.insert(book)
-        if (chapters.isNotEmpty()) {
-            chapterDao.insertAll(chapters.mapIndexed { position, chapter ->
-                chapter.copy(bookId = id, idx = if (chapter.idx >= 0) chapter.idx else position)
-            })
+        var id = 0L
+        transaction {
+            id = bookDao.insert(book)
+            if (chapters.isNotEmpty()) {
+                chapterDao.insertAll(chapters.mapIndexed { position, chapter ->
+                    chapter.copy(bookId = id, idx = if (chapter.idx >= 0) chapter.idx else position)
+                })
+            }
         }
         return id
     }

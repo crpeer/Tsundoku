@@ -140,7 +140,7 @@ app/build/outputs/apk/debug/app-debug.apk
 - [ ] 章节批量下载与离线阅读
 - [ ] 阅读器：翻页动画、行距 / 边距设置、TTS
 - [ ] OPDS 搜索（OpenSearch）自动发现
-- [ ] 从文件管理器直接「用积读打开」（intent 已声明，逻辑待接入）
+- [x] 从文件管理器直接「用积读打开」（EPUB / TXT / PDF 自动导入并进入阅读器）
 - [ ] 导入词库式 JS 源（类 Mihon 扩展，需沙箱）
 
 ---
