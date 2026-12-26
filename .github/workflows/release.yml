@@ -80,9 +80,15 @@ jobs:
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
+          release_args=(
+            --title "Tsundoku v${version}"
+            --generate-notes
+            --verify-tag
+          )
+          if [[ "${version}" == *-* ]]; then
+            release_args+=(--prerelease)
+          fi
           gh release create "${GITHUB_REF_NAME}" \
             "${RUNNER_TEMP}/release/tsundoku-${version}.apk" \
             "${RUNNER_TEMP}/release/tsundoku-${version}.apk.sha256" \
-            --title "Tsundoku v${version}" \
-            --generate-notes \
-            --verify-tag
+            "${release_args[@]}"

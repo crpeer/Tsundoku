@@ -90,7 +90,7 @@ app/build/outputs/apk/debug/app-debug.apk
 
 ### 发布签名
 
-推送 `v*` 标签（例如 `v0.2.0`）会触发 Release 工作流：运行单测与 Lint、构建并验证签名 APK，然后发布到 GitHub Releases。标签版本必须与 `app/build.gradle.kts` 中的 `versionName` 一致。
+推送 `v*` 标签（例如 `v0.3.0`）会触发 Release 工作流：运行单测与 Lint、构建并验证签名 APK，然后发布到 GitHub Releases。标签版本必须与 `app/build.gradle.kts` 中的 `versionName` 一致；带 `-dev` / `-beta` 等后缀的标签会发布为 GitHub Pre-release。
 
 仓库 Actions Secrets 需要配置：
 
