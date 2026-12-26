@@ -28,6 +28,12 @@ interface BookDao {
     @Query("SELECT * FROM books WHERE id = :id")
     suspend fun getBook(id: Long): BookEntity?
 
+    @Query("SELECT * FROM books ORDER BY id ASC")
+    suspend fun getAll(): List<BookEntity>
+
+    @Query("SELECT COUNT(*) FROM books WHERE sourceId = :sourceId")
+    suspend fun countBySource(sourceId: Long): Int
+
     @Query("SELECT * FROM books WHERE sourceId = :sourceId AND url = :url LIMIT 1")
     suspend fun findBySourceUrl(sourceId: Long, url: String): BookEntity?
 

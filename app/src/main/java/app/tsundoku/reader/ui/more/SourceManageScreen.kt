@@ -29,9 +29,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -43,8 +40,10 @@ import app.tsundoku.reader.domain.model.BookSourceInfo
 import app.tsundoku.reader.ui.common.EmptyState
 import app.tsundoku.reader.ui.common.SourceAvatar
 import app.tsundoku.reader.ui.common.appViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -56,8 +55,28 @@ class SourceManageViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.sources.setEnabled(source.id, enabled) }
     }
 
-    fun delete(source: BookSourceInfo) {
-        viewModelScope.launch { container.sources.delete(source.id) }
+    data class DeletePrompt(val source: BookSourceInfo, val bookCount: Int)
+
+    private val _deletePrompt = MutableStateFlow<DeletePrompt?>(null)
+    val deletePrompt: StateFlow<DeletePrompt?> = _deletePrompt.asStateFlow()
+
+    fun requestDelete(source: BookSourceInfo) {
+        viewModelScope.launch {
+            val count = runCatching { container.library.countBooksForSource(source.id) }.getOrDefault(0)
+            _deletePrompt.value = DeletePrompt(source, count)
+        }
+    }
+
+    fun dismissDelete() {
+        _deletePrompt.value = null
+    }
+
+    fun confirmDelete() {
+        val target = _deletePrompt.value?.source ?: return
+        viewModelScope.launch {
+            container.sources.delete(target.id)
+            _deletePrompt.value = null
+        }
     }
 }
 
@@ -70,7 +89,7 @@ fun SourceManageScreen(
 ) {
     val viewModel = appViewModel { SourceManageViewModel(it) }
     val sources by viewModel.sources.collectAsStateWithLifecycle()
-    var pendingDelete by remember { mutableStateOf<BookSourceInfo?>(null) }
+    val deletePrompt by viewModel.deletePrompt.collectAsStateWithLifecycle()
 
     Scaffold(
         topBar = {
@@ -126,7 +145,7 @@ fun SourceManageScreen(
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
-                                TextButton(onClick = { pendingDelete = source }) {
+                                TextButton(onClick = { viewModel.requestDelete(source) }) {
                                     Icon(
                                         Icons.Outlined.Delete,
                                         contentDescription = "删除",
@@ -142,19 +161,26 @@ fun SourceManageScreen(
         }
     }
 
-    pendingDelete?.let { source ->
+    deletePrompt?.let { prompt ->
+        val source = prompt.source
         AlertDialog(
-            onDismissRequest = { pendingDelete = null },
+            onDismissRequest = viewModel::dismissDelete,
             title = { Text("删除来源") },
-            text = { Text("删除「${source.name}」？已经加入书架的书籍不受影响。") },
+            text = {
+                if (prompt.bookCount > 0) {
+                    Text(
+                        "删除「${source.name}」？有 ${prompt.bookCount} 本书使用此来源。" +
+                            "删除后这些书仍留在书架，已缓存章节可以继续阅读，但将无法更新目录或下载新章节。",
+                    )
+                } else {
+                    Text("删除「${source.name}」？当前没有书籍使用此来源。")
+                }
+            },
             confirmButton = {
-                TextButton(onClick = {
-                    viewModel.delete(source)
-                    pendingDelete = null
-                }) { Text("删除") }
+                TextButton(onClick = viewModel::confirmDelete) { Text("删除") }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) { Text("取消") }
+                TextButton(onClick = viewModel::dismissDelete) { Text("取消") }
             },
         )
     }

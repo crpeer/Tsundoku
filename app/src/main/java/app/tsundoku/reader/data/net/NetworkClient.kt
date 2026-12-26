@@ -1,18 +1,43 @@
 package app.tsundoku.reader.data.net
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import app.tsundoku.reader.BuildConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import java.io.ByteArrayOutputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
-/** 极简 HTTP 客户端：带 UA、自动补全编码、支持下载。 */
-class NetworkClient {
+/**
+ * 支持协程取消的 HTTP 客户端：带 UA、Cookie、同域限速、重试和自动补全编码。
+ *
+ * 之前用 `withContext(IO) { call.execute() }`，协程取消不会真正终止底层请求；
+ * 现在用 [suspendCancellableCoroutine] 把协程取消连接到 `call.cancel()`。
+ */
+class NetworkClient(
+    private val minHostIntervalMs: Long = 150L,
+) {
+
+    private val cookieJar = MemoryCookieJar()
+    private val hostGates = ConcurrentHashMap<String, HostGate>()
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -20,76 +45,174 @@ class NetworkClient {
         .writeTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
+        .cookieJar(cookieJar)
         .build()
 
-    suspend fun get(url: String, headers: Map<String, String> = emptyMap()): String =
-        withContext(Dispatchers.IO) {
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", USER_AGENT)
-                .header(
-                    "Accept",
-                    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-                )
-                .apply { headers.forEach { (k, v) -> header(k, v) } }
-                .build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) throw IOException("HTTP ${response.code}: $url")
-                val body = response.body
-                if (body == null) return@use ""
-                val declaredLength = body.contentLength()
-                if (declaredLength > MAX_TEXT_BYTES) {
-                    throw IOException("响应过大：${declaredLength} 字节（上限 $MAX_TEXT_BYTES）")
-                }
-                val bytes = body.byteStream().use { input ->
-                    readLimited(input, MAX_TEXT_BYTES, url)
-                }
-                decode(bytes, body.contentType())
-            }
-        }
+    suspend fun get(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        retries: Int = DEFAULT_RETRIES,
+    ): String = withRetry(retries) {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .header(
+                "Accept",
+                "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+            )
+            .apply { headers.forEach { (k, v) -> header(k, v) } }
+            .build()
+        rateLimit(url)
+        awaitText(request)
+    }
 
     suspend fun download(
         url: String,
         dest: File,
         headers: Map<String, String> = emptyMap(),
         onProgress: ((Long, Long) -> Unit)? = null,
-    ): File = withContext(Dispatchers.IO) {
+        retries: Int = DEFAULT_RETRIES,
+    ): File = withRetry(retries) {
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", USER_AGENT)
             .apply { headers.forEach { (k, v) -> header(k, v) } }
             .build()
-        try {
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) throw IOException("HTTP ${response.code}: $url")
-                val body = response.body ?: throw IOException("Empty body: $url")
-                val total = body.contentLength()
-                if (total > MAX_DOWNLOAD_BYTES) {
-                    throw IOException("下载内容过大：${total} 字节（上限 $MAX_DOWNLOAD_BYTES）")
-                }
-                dest.parentFile?.mkdirs()
-                body.byteStream().use { input ->
-                    dest.outputStream().use { output ->
-                        val buffer = ByteArray(8 * 1024)
-                        var written = 0L
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            written += read
-                            if (written > MAX_DOWNLOAD_BYTES) {
-                                throw IOException("下载内容超过上限 $MAX_DOWNLOAD_BYTES 字节")
-                            }
-                            output.write(buffer, 0, read)
-                            onProgress?.invoke(written, total)
-                        }
-                    }
+        rateLimit(url)
+        awaitDownload(request, dest, onProgress)
+    }
+
+    private suspend fun <T> withRetry(retries: Int, block: suspend () -> T): T {
+        var lastError: Throwable? = null
+        val attempts = retries.coerceAtLeast(0) + 1
+        for (attempt in 0 until attempts) {
+            try {
+                return block()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                lastError = error
+                if (attempt == attempts - 1 || !isRetryable(error)) throw error
+                delay(300L * (attempt + 1))
+            }
+        }
+        throw lastError ?: IOException("请求失败")
+    }
+
+    private fun isRetryable(error: Throwable): Boolean = when (error) {
+        is HttpStatusException -> error.code == 429 || error.code >= 500
+        is IOException -> true
+        else -> false
+    }
+
+    private suspend fun rateLimit(url: String) {
+        if (minHostIntervalMs <= 0L) return
+        val host = runCatching { url.toHttpUrlOrNull()?.host }.getOrNull() ?: return
+        val gate = hostGates.computeIfAbsent(host) { HostGate() }
+        gate.mutex.withLock {
+            val now = System.nanoTime()
+            val waitNanos = minHostIntervalMs * 1_000_000L - (now - gate.lastRequestNanos)
+            if (waitNanos > 0L) {
+                delay(waitNanos / 1_000_000L + 1L)
+            }
+            gate.lastRequestNanos = System.nanoTime()
+        }
+    }
+
+    private suspend fun awaitText(request: Request): String = suspendCancellableCoroutine { cont ->
+        val call = client.newCall(request)
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (!cont.isActive) return
+                if (call.isCanceled()) {
+                    cont.resumeWithException(CancellationException("请求已取消", e))
+                } else {
+                    cont.resumeWithException(e)
                 }
             }
-        } catch (error: Throwable) {
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    val text = response.use {
+                        if (!it.isSuccessful) {
+                            throw HttpStatusException(it.code, request.url.toString())
+                        }
+                        val body = it.body ?: return@use ""
+                        val declaredLength = body.contentLength()
+                        if (declaredLength > MAX_TEXT_BYTES) {
+                            throw IOException("响应过大：$declaredLength 字节（上限 $MAX_TEXT_BYTES）")
+                        }
+                        val bytes = body.byteStream().use { input ->
+                            readLimited(input, MAX_TEXT_BYTES, request.url.toString())
+                        }
+                        decode(bytes, body.contentType())
+                    }
+                    if (cont.isActive) cont.resume(text)
+                } catch (error: Throwable) {
+                    if (cont.isActive) cont.resumeWithException(error)
+                }
+            }
+        })
+    }
+
+    private suspend fun awaitDownload(
+        request: Request,
+        dest: File,
+        onProgress: ((Long, Long) -> Unit)?,
+    ): File = suspendCancellableCoroutine { cont ->
+        val call = client.newCall(request)
+        cont.invokeOnCancellation {
+            call.cancel()
             dest.delete()
-            throw error
         }
-        dest
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                dest.delete()
+                if (!cont.isActive) return
+                if (call.isCanceled()) {
+                    cont.resumeWithException(CancellationException("下载已取消", e))
+                } else {
+                    cont.resumeWithException(e)
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    response.use {
+                        if (!it.isSuccessful) {
+                            throw HttpStatusException(it.code, request.url.toString())
+                        }
+                        val body = it.body ?: throw IOException("Empty body: ${request.url}")
+                        val total = body.contentLength()
+                        if (total > MAX_DOWNLOAD_BYTES) {
+                            throw IOException("下载内容过大：$total 字节（上限 $MAX_DOWNLOAD_BYTES）")
+                        }
+                        dest.parentFile?.mkdirs()
+                        body.byteStream().use { input ->
+                            dest.outputStream().use { output ->
+                                val buffer = ByteArray(8 * 1024)
+                                var written = 0L
+                                while (true) {
+                                    val read = input.read(buffer)
+                                    if (read == -1) break
+                                    written += read
+                                    if (written > MAX_DOWNLOAD_BYTES) {
+                                        throw IOException("下载内容超过上限 $MAX_DOWNLOAD_BYTES 字节")
+                                    }
+                                    output.write(buffer, 0, read)
+                                    onProgress?.invoke(written, total)
+                                }
+                            }
+                        }
+                    }
+                    if (cont.isActive) cont.resume(dest) else dest.delete()
+                } catch (error: Throwable) {
+                    dest.delete()
+                    if (cont.isActive) cont.resumeWithException(error)
+                }
+            }
+        })
     }
 
     private fun decode(bytes: ByteArray, contentType: MediaType?): String {
@@ -111,13 +234,42 @@ class NetworkClient {
         return String(bytes, Charsets.UTF_8)
     }
 
+    private class HostGate {
+        val mutex = Mutex()
+        var lastRequestNanos: Long = 0L
+    }
+
+    private class MemoryCookieJar : CookieJar {
+        private val cookies = CopyOnWriteArrayList<Cookie>()
+
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            val now = System.currentTimeMillis()
+            this.cookies.removeAll { existing -> existing.expiresAt < now }
+            for (cookie in cookies) {
+                this.cookies.removeAll {
+                    it.name == cookie.name && it.domain == cookie.domain && it.path == cookie.path
+                }
+                if (cookie.expiresAt >= now) this.cookies += cookie
+            }
+        }
+
+        override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            val now = System.currentTimeMillis()
+            cookies.removeAll { it.expiresAt < now }
+            return cookies.filter { it.matches(url) }
+        }
+    }
+
+    class HttpStatusException(val code: Int, val url: String) : IOException("HTTP $code: $url")
+
     companion object {
         const val MAX_TEXT_BYTES = 16L * 1024 * 1024
         const val MAX_DOWNLOAD_BYTES = 512L * 1024 * 1024
+        const val DEFAULT_RETRIES = 2
 
-        const val USER_AGENT =
+        val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 " +
-                "(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 Tsundoku/0.1"
+                "(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 Tsundoku/${BuildConfig.VERSION_NAME}"
     }
 }
 

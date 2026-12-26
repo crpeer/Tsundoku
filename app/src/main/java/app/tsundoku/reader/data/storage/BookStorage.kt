@@ -215,6 +215,35 @@ class BookStorage(private val context: Context) {
 
     fun coverRef(location: BookLocation): String? = findFileRef(location, "cover.png")
 
+    fun displayName(location: BookLocation): String? = when (location) {
+        is BookLocation.Local -> location.folder.name
+        is BookLocation.Document -> saf.displayName(location.folderUri)
+    }
+
+    fun isCurrentRootAccessible(): Boolean {
+        val tree = externalTreeUri ?: return true
+        return runCatching { saf.isDirectory(saf.rootDocumentUri(tree)) }.getOrDefault(false)
+    }
+
+    fun listBookFolderNames(): List<String> {
+        val tree = externalTreeUri
+        if (tree != null) {
+            val root = saf.rootDocumentUri(tree)
+            val books = saf.findChild(root, "books") ?: return emptyList()
+            return runCatching { saf.listChildren(books).filter { it.isDirectory }.map { it.name } }
+                .getOrDefault(emptyList())
+        }
+        return booksRoot.listFiles()
+            ?.filter { it.isDirectory }
+            ?.map { it.name }
+            .orEmpty()
+    }
+
+    fun existsRef(ref: String?): Boolean {
+        if (ref.isNullOrBlank()) return false
+        return if (ref.startsWith("content://")) saf.exists(Uri.parse(ref)) else File(ref).exists()
+    }
+
     fun deleteFolder(location: BookLocation) {
         when (location) {
             is BookLocation.Local -> runCatching { location.folder.deleteRecursively() }

@@ -12,7 +12,9 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
 
+@Serializable
 enum class ReaderTheme(val label: String, val bg: String, val fg: String) {
     SYSTEM("跟随系统", "#FFFFFF", "#1B1B1B"),
     PAPER("纸质", "#F5EFE1", "#2B2118"),
@@ -26,6 +28,7 @@ enum class ReaderTheme(val label: String, val bg: String, val fg: String) {
         if (this == SYSTEM) (if (systemDark) DARK else LIGHT) else this
 }
 
+@Serializable
 enum class ReaderFontFamily(val label: String, val css: String) {
     DEFAULT("默认", "inherit"),
     SERIF("宋体", "\"Noto Serif CJK SC\", \"Source Han Serif SC\", \"Songti SC\", serif"),
@@ -34,24 +37,28 @@ enum class ReaderFontFamily(val label: String, val css: String) {
     MONO("等宽", "\"Noto Sans Mono CJK SC\", monospace"),
 }
 
+@Serializable
 enum class ReaderFontWeight(val label: String, val css: Int) {
     NORMAL("常规", 400),
     MEDIUM("中等", 500),
     BOLD("加粗", 700),
 }
 
+@Serializable
 enum class ReaderWritingMode(val label: String, val css: String) {
     HORIZONTAL("横排", "horizontal-tb"),
     VERTICAL("竖排", "vertical-rl"),
 }
 
 /** 阅读模式：整章滚动，或左右翻页（Mihon 式的 pager 手感）。 */
+@Serializable
 enum class ReaderLayout(val label: String) {
     SCROLL("滚动"),
     PAGED("翻页"),
 }
 
 /** 翻页动画：无 / 滑动 / 覆盖 / 淡入（仿真翻页成本高，暂不提供）。 */
+@Serializable
 enum class ReaderPageAnim(val label: String) {
     NONE("无"),
     SLIDE("滑动"),
@@ -60,6 +67,7 @@ enum class ReaderPageAnim(val label: String) {
 }
 
 /** 点击区域布局，参考 Mihon 的 NavigationMode。 */
+@Serializable
 enum class ReaderTapZone(val label: String, val key: String) {
     DEFAULT("三栏", "default"),
     L_SHAPED("L 形", "lshape"),
@@ -70,6 +78,7 @@ enum class ReaderTapZone(val label: String, val key: String) {
 }
 
 /** 跨页显示：从不 / 总是 / 仅宽屏（横屏）。 */
+@Serializable
 enum class ReaderDualPage(val label: String) {
     NEVER("从不"),
     ALWAYS("总是"),
@@ -77,18 +86,21 @@ enum class ReaderDualPage(val label: String) {
 }
 
 /** 进度显示：百分比 / 分数。 */
+@Serializable
 enum class ReaderProgressStyle(val label: String) {
     PERCENT("百分比"),
     FRACTION("分数"),
 }
 
 /** 中文变体转换（简繁）。 */
+@Serializable
 enum class ReaderChineseVariant(val label: String) {
     NONE("不转换"),
     S_TO_T("简转繁"),
     T_TO_S("繁转简"),
 }
 
+@Serializable
 data class ReaderSettings(
     val fontSize: Int = 19,
     val theme: ReaderTheme = ReaderTheme.SYSTEM,
@@ -289,5 +301,38 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setParagraphFocus(value: Boolean) {
         context.settingsDataStore.edit { it[paragraphFocusKey] = value }
+    }
+
+    /** 恢复备份时整体替换阅读设置，保持与导出时的字段一一对应。 */
+    suspend fun replaceReaderSettings(value: ReaderSettings) {
+        context.settingsDataStore.edit { prefs ->
+            prefs.clear()
+            prefs[fontSizeKey] = value.fontSize.coerceIn(13, 34)
+            prefs[themeKey] = value.theme.name
+            prefs[fontFamilyKey] = value.fontFamily.name
+            prefs[fontWeightKey] = value.fontWeight.name
+            prefs[lineHeightKey] = value.lineHeight.coerceIn(1.2f, 2.6f)
+            prefs[paragraphSpacingKey] = value.paragraphSpacing.coerceIn(0f, 2f)
+            prefs[textIndentKey] = value.textIndent.coerceIn(0f, 3f)
+            prefs[paddingKey] = value.horizontalPadding.coerceIn(12, 40)
+            prefs[writingModeKey] = value.writingMode.name
+            prefs[metaInBookDirKey] = value.metadataInBookDir
+            prefs[layoutKey] = value.layout.name
+            prefs[letterSpacingKey] = value.letterSpacing.coerceIn(0f, 0.3f)
+            prefs[wordSpacingKey] = value.wordSpacing.coerceIn(0f, 0.5f)
+            prefs[justifyKey] = value.justify
+            prefs[pageAnimKey] = value.pageAnim.name
+            prefs[tapZoneKey] = value.tapZone.name
+            prefs[volumeKeysKey] = value.volumeKeys
+            prefs[dualPageKey] = value.dualPage.name
+            prefs[highlightOpacityKey] = value.highlightOpacity.coerceIn(0.1f, 0.8f)
+            prefs[autoScrollSpeedKey] = value.autoScrollSpeed.coerceIn(10, 100)
+            prefs[chineseVariantKey] = value.chineseVariant.name
+            prefs[replaceQuotesKey] = value.replaceQuotes
+            prefs[headerFooterKey] = value.showHeaderFooter
+            prefs[progressStyleKey] = value.progressStyle.name
+            prefs[readingRulerKey] = value.readingRuler
+            prefs[paragraphFocusKey] = value.paragraphFocus
+        }
     }
 }

@@ -46,6 +46,8 @@ class LibraryRepository(
     suspend fun findBook(sourceId: Long, url: String): Book? =
         bookDao.findBySourceUrl(sourceId, url)?.toModel()
 
+    suspend fun countBooksForSource(sourceId: Long): Int = bookDao.countBySource(sourceId)
+
     suspend fun insertBook(book: BookEntity, chapters: List<ChapterEntity>): Long {
         var id = 0L
         transaction {

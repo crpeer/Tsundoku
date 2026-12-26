@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.room.withTransaction
 import app.tsundoku.reader.data.import.BookImporter
+import app.tsundoku.reader.data.backup.BackupService
 import app.tsundoku.reader.data.local.AppDatabase
 import app.tsundoku.reader.data.local.DatabaseBackups
 import app.tsundoku.reader.data.local.DatabaseMigrations
@@ -19,6 +20,7 @@ import app.tsundoku.reader.data.source.legado.LegadoImporter
 import app.tsundoku.reader.data.storage.BookStorage
 import app.tsundoku.reader.data.storage.MetadataSyncer
 import app.tsundoku.reader.data.storage.StorageMigrator
+import app.tsundoku.reader.data.storage.StorageHealthChecker
 import app.tsundoku.reader.domain.model.BookSourceInfo
 import app.tsundoku.reader.domain.model.RssConfig
 import app.tsundoku.reader.domain.model.SourceConfigs
@@ -74,9 +76,11 @@ class AppContainer(private val app: Application) {
     val sources = SourceManager(database.sourceDao(), network)
     val settings = SettingsRepository(app)
     val storage = BookStorage(app)
+    val storageHealth = StorageHealthChecker(storage, library)
     val annotations = AnnotationRepository(database.annotationDao(), database.bookmarkDao())
     val meta = MetadataSyncer(storage, library, settings, annotations)
     val storageMigrator = StorageMigrator(storage, library, meta)
+    val backup = BackupService(app, database, settings, meta)
     val importer = BookImporter(app, library, network, storage, meta)
     val legadoImporter = LegadoImporter(database.sourceDao())
     val updates = UpdatesRepository(library, sources)

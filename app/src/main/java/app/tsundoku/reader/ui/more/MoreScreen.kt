@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Source
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -37,11 +38,14 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -51,6 +55,7 @@ import androidx.lifecycle.viewModelScope
 import app.tsundoku.reader.data.prefs.ReaderSettings
 import app.tsundoku.reader.data.prefs.ReaderTheme
 import app.tsundoku.reader.di.AppContainer
+import app.tsundoku.reader.data.storage.StorageHealthReport
 import app.tsundoku.reader.domain.model.BookSourceInfo
 import app.tsundoku.reader.ui.common.SectionTitle
 import app.tsundoku.reader.ui.common.appViewModel
@@ -61,9 +66,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class StorageUiState(
     val label: String,
+    val busy: Boolean = false,
+    val progress: String? = null,
+)
+
+data class BackupUiState(
     val busy: Boolean = false,
     val progress: String? = null,
 )
@@ -82,6 +95,14 @@ class MoreViewModel(private val container: AppContainer) : ViewModel() {
         StorageUiState(label = container.storage.currentRootLabel()),
     )
     val storageState: StateFlow<StorageUiState> = _storageState.asStateFlow()
+
+    private val _backupState = MutableStateFlow(BackupUiState())
+    val backupState: StateFlow<BackupUiState> = _backupState.asStateFlow()
+
+    private val _storageHealth = MutableStateFlow<StorageHealthReport?>(null)
+    val storageHealth: StateFlow<StorageHealthReport?> = _storageHealth.asStateFlow()
+    private val _healthChecking = MutableStateFlow(false)
+    val healthChecking: StateFlow<Boolean> = _healthChecking.asStateFlow()
 
     fun import(uri: Uri) {
         viewModelScope.launch {
@@ -135,6 +156,55 @@ class MoreViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun exportBackup(uri: Uri) {
+        if (_backupState.value.busy) return
+        viewModelScope.launch {
+            _backupState.value = BackupUiState(busy = true, progress = "正在生成备份…")
+            val result = runCatching { container.backup.exportTo(uri) }
+            _backupState.value = BackupUiState()
+            message.value = result.fold(
+                onSuccess = { "备份已导出：${it.text}" },
+                onFailure = { "导出备份失败：${it.message ?: "未知错误"}" },
+            )
+        }
+    }
+
+    fun restoreBackup(uri: Uri) {
+        if (_backupState.value.busy) return
+        viewModelScope.launch {
+            _backupState.value = BackupUiState(busy = true, progress = "正在读取并恢复备份…")
+            val result = runCatching { container.backup.restoreFrom(uri) }
+            _backupState.value = BackupUiState()
+            message.value = result.fold(
+                onSuccess = { "已恢复备份：${it.text}" },
+                onFailure = { "恢复备份失败：${it.message ?: "备份文件可能已损坏"}" },
+            )
+        }
+    }
+
+    fun checkStorage() {
+        if (_healthChecking.value) return
+        viewModelScope.launch {
+            _healthChecking.value = true
+            val result = runCatching { container.storageHealth.check() }
+            _healthChecking.value = false
+            result.onSuccess { report ->
+                _storageHealth.value = report
+                message.value = when {
+                    !report.rootAccessible -> "存储权限可能已失效，请重新选择存储位置"
+                    report.healthy -> "存储检查正常：${report.totalBooks} 本书"
+                    else -> summarizeHealth(report)
+                }
+            }.onFailure { error ->
+                message.value = "存储检查失败：${error.message ?: "未知错误"}"
+            }
+        }
+    }
+
+    private fun summarizeHealth(report: StorageHealthReport): String = buildString {
+        append("缺失文件 ${report.missingFiles} 本，缺失封面 ${report.missingCovers} 个，孤儿目录 ${report.orphanFolders} 个")
+    }
+
     fun consumeMessage() {
         message.value = null
     }
@@ -152,14 +222,26 @@ fun MoreScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val sources by viewModel.sources.collectAsStateWithLifecycle()
     val storageState by viewModel.storageState.collectAsStateWithLifecycle()
+    val backupState by viewModel.backupState.collectAsStateWithLifecycle()
+    val storageHealth by viewModel.storageHealth.collectAsStateWithLifecycle()
+    val healthChecking by viewModel.healthChecking.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.import(uri)
     }
     val storagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) viewModel.changeStorage(uri)
+    }
+    val exportBackupPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        if (uri != null) viewModel.exportBackup(uri)
+    }
+    val restoreBackupPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) pendingRestoreUri = uri
     }
 
     LaunchedEffect(message) {
@@ -240,6 +322,50 @@ fun MoreScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+
+            item {
+                val report = storageHealth
+                ListItem(
+                    leadingContent = { Icon(Icons.Outlined.FolderOpen, contentDescription = null) },
+                    headlineContent = { Text("存储健康检查") },
+                    supportingContent = {
+                        Text(
+                            when {
+                                healthChecking -> "正在检查书籍文件、封面与目录…"
+                                report == null -> "检查书籍文件、封面与孤儿目录（只读，不删除文件）"
+                                !report.rootAccessible -> "存储权限可能已失效，请重新选择存储位置"
+                                report.healthy -> "正常：${report.totalBooks} 本书（本地 ${report.localBooks} 本）"
+                                else -> "缺失文件 ${report.missingFiles} 本 · 缺失封面 ${report.missingCovers} 个 · 孤儿目录 ${report.orphanFolders} 个"
+                            },
+                        )
+                    },
+                    modifier = Modifier.clickable(enabled = !healthChecking) { viewModel.checkStorage() },
+                )
+            }
+
+            item {
+                ListItem(
+                    leadingContent = { Icon(Icons.Outlined.FileDownload, contentDescription = null) },
+                    headlineContent = { Text("导出备份") },
+                    supportingContent = {
+                        Text(backupState.progress ?: "书库、来源、进度、批注、书签和阅读设置（不含原书文件）")
+                    },
+                    modifier = Modifier.clickable(enabled = !backupState.busy) {
+                        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+                        exportBackupPicker.launch("tsundoku-backup-$stamp.zip")
+                    },
+                )
+            }
+            item {
+                ListItem(
+                    leadingContent = { Icon(Icons.Outlined.UploadFile, contentDescription = null) },
+                    headlineContent = { Text("从备份恢复") },
+                    supportingContent = { Text("覆盖备份中的同名书籍数据与阅读设置，未在备份中的书籍保留") },
+                    modifier = Modifier.clickable(enabled = !backupState.busy) {
+                        restoreBackupPicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                    },
                 )
             }
 
@@ -344,5 +470,24 @@ fun MoreScreen(
                 Spacer(Modifier.height(8.dp))
             }
         }
+    }
+
+    pendingRestoreUri?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingRestoreUri = null },
+            title = { Text("恢复备份") },
+            text = {
+                Text("将导入备份中的书籍、来源、批注、书签和阅读设置；同名书籍的章节与批注会被备份数据覆盖，未在备份中的书籍保留。是否继续？")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingRestoreUri = null
+                    viewModel.restoreBackup(uri)
+                }) { Text("恢复") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRestoreUri = null }) { Text("取消") }
+            },
+        )
     }
 }
