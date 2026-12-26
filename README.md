@@ -1,114 +1,71 @@
 # 积读 Tsundoku
 
-一个 **Mihon 风格** 的 Android 电子书阅读器。
+一个以 **Mihon** 的书库与来源管理方式为灵感、同时借鉴 [Readest](https://github.com/readest/readest) 阅读体验的 Android 多来源电子书阅读器。
 
-书库首页以封面网格铺开，像 Mihon 的「书架」一样一眼看全；同时借鉴 [Readest](https://github.com/readest/readest) 的阅读体验，支持多来源聚合搜索与本地电子书导入。
+支持本地 EPUB / TXT / PDF，也能聚合网页源、OPDS、RSS / Atom 和阅读（Legado）书源；默认按电子书分页阅读，提供主题、排版、批注、书签、搜索与可迁移的 SAF 书籍目录。
 
 > 名称「积读（つんどく）」取自日语「積読」——买书如山倒，读书如抽丝。
 
 ---
 
+## 下载
+
+- **稳定版**：[GitHub Releases](https://github.com/crpeer/Tsundoku/releases/latest)
+- **开发预览**：[全部 Releases / Pre-release](https://github.com/crpeer/Tsundoku/releases)
+- 系统要求：Android 8.0+（API 26+）
+- 每个版本附带 APK 与 `.apk.sha256` 校验文件；开发预览使用与稳定版相同的发布签名，可覆盖升级，但功能仍可能继续调整
+
+---
+
 ## 功能
 
-### 书库（Mihon 式首页）
-- 封面网格，自适应列数
-- 阅读进度条 + 已读章节数
-- 按书名 / 作者本地过滤
-- 长按弹出操作菜单（详情 / 移除）
+### 书库
+
+- Mihon 风格的封面网格书架，自适应列数
+- 阅读进度条、已读章节与最近阅读排序
+- 按书名 / 作者过滤书架
+- 导入本地 EPUB / TXT / PDF，也支持从文件管理器直接「用积读打开」
+- 书籍详情、更换封面、移除书籍与保留 `meta.json`
 
 ### 多来源
+
 | 类型 | 说明 |
 | --- | --- |
-| 网页源 | 声明式 JSON 规则，用 CSS 选择器描述搜索、目录、正文，无需写代码 |
-| OPDS | 标准书库目录协议，可下钻多级目录，书籍自动下载导入 |
-| RSS / Atom | 订阅源当作一本连载书，每篇文章一章 |
+| 网页源 | 声明式 JSON 规则，用 CSS 选择器描述搜索、目录与正文，无需写代码 |
+| 阅读 / Legado | 支持 `bookSource` 单源与书源包，可直接从 JSON 文件导入并筛选 |
+| OPDS | 标准书库目录协议，可下钻目录并将书籍下载导入本地 |
+| RSS / Atom | 将订阅源当作一本连载书，每篇文章作为一章 |
 | 本地文件 | EPUB / TXT / PDF |
 
-添加来源时可直接选择 JSON 文件，不需要手动复制粘贴；支持 Tsundoku 网页源 / OPDS / RSS 配置，以及阅读（Legado）的 `bookSource` 单源或书源包。
+「添加来源」默认通过系统文件选择器直接读取 JSON 文件，不需要手动复制粘贴；手动填写 / 粘贴配置保留在高级选项中。Tsundoku 网页源、OPDS、RSS 配置和 Legado 书源都走同一入口。
 
-### 全局搜索
-- 在所有已启用来源中 **并发** 搜索
-- 每个来源独立展示结果，带「已完成 x/y」进度与失败状态
-- 「仅显示有结果」过滤
-- 点击结果直接进入详情并加入书架
+### 搜索与更新
 
-### 阅读
-- TXT：自动识别 UTF-8 / GBK，按「第X章」「Chapter N」自动切分章节
-- EPUB：整本解包到应用私有目录，章节以本地 XHTML 文件加载，图片 / CSS / 脚注保持完整
-- PDF：基于系统 `PdfRenderer` 渲染，横向翻页
-- 阅读主题：纸质 / 白纸 / 护眼 / 夜间
-- 正文字号 13–34px 可调
-- 默认按页左右翻页，可在阅读设置中切换为整章滚动；音量键在翻页模式下一页页翻，在滚动模式一屏屏滚动
-- 长按选中文字后使用应用内批注工具条完成上色、笔记、复制或搜索，不再与系统选字工具条冲突
+- 在所有已启用来源中并发搜索，按来源展示进度、结果与失败状态
+- 支持「仅显示有结果」过滤，点击结果直接进入详情并加入书架
+- 支持刷新来源目录与检查连载更新
+- 阅读器内置全书搜索，可定位到已缓存章节中的文字
+
+### 阅读器
+
+- **默认左右分页阅读**，可在阅读设置中切换为整章滚动
+- 点击区域（默认三栏、L 形、Kindle 式、边缘、左右两栏或禁用）与左右滑动翻页
+- 音量键翻页：翻页模式一次一页，滚动模式一次一屏
+- 翻页动画：无 / 滑动 / 覆盖 / 淡入
+- 主题：跟随系统 / 纸质 / 白纸 / 护眼 / 夜间
+- 排版：字号、行距、段距、首行缩进、页边距、字间距、词间距、两端对齐
+- 字族：默认 / 宋体 / 黑体 / 楷体 / 等宽；支持字重与横排 / 竖排书写方向
+- TXT：自动识别 UTF-8 / GBK，按「第X章」「Chapter N」等标题切分章节
+- EPUB：加载原始 XHTML 与相对资源，保留图片、CSS 与脚注资源
+- PDF：基于系统 `PdfRenderer` 逐页渲染与横向翻页
 - 目录跳转、上一章 / 下一章、阅读进度自动保存
+- **批注与书签**：长按选字后使用应用内工具条上色、写笔记、复制或在书中搜索；支持四种高亮颜色、笔记编辑、批注列表与书签
 
----
+### 书籍存储
 
-## 技术栈
+采用 Mihon 风格的「一本书一个文件夹」结构，便于随书备份和整体迁移：
 
-- **Kotlin 2.0.21** + **Jetpack Compose**（Material 3）
-- **Room** 持久化（书籍 / 章节 / 来源）
-- **DataStore** 保存阅读设置
-- **OkHttp** + **Jsoup** 抓取与解析
-- **kotlinx.serialization** 描述来源规则
-- 手写依赖容器 `AppContainer`，不依赖 Hilt / Koin，编译快、易读
-- 无任何原生库 / NDK 依赖
-
-```
-app/src/main/java/app/tsundoku/reader/
-├── data/
-│   ├── import/      TXT / EPUB / PDF 导入器
-│   ├── local/       Room 实体、DAO、数据库
-│   ├── net/         HTTP 客户端（编码识别、下载）
-│   ├── prefs/       阅读设置
-│   ├── repo/        书库仓库
-│   └── source/      来源引擎（web / opds / rss）
-├── domain/model/    领域模型与来源规则定义
-├── di/              AppContainer
-└── ui/              Compose 页面（书架 / 发现 / 搜索 / 详情 / 阅读器 / 设置）
-```
-
----
-
-## 构建
-
-环境要求：
-
-- JDK 17+（推荐 21）
-- Android SDK Platform 36、Build-Tools 36
-- Gradle 由 wrapper 提供（8.14.3）
-
-```bash
-# Debug APK
-./gradlew :app:assembleDebug
-
-# 产物
-app/build/outputs/apk/debug/app-debug.apk
-```
-
-也可以直接用 Android Studio 打开根目录同步构建。
-
-### 发布签名
-
-推送 `v*` 标签（例如 `v0.3.0`）会触发 Release 工作流：运行单测与 Lint、构建并验证签名 APK，然后发布到 GitHub Releases。标签版本必须与 `app/build.gradle.kts` 中的 `versionName` 一致；带 `-dev` / `-beta` 等后缀的标签会发布为 GitHub Pre-release。
-
-仓库 Actions Secrets 需要配置：
-
-- `RELEASE_KEYSTORE_BASE64`：发布 keystore 的 Base64 内容
-- `RELEASE_STORE_PASSWORD`：keystore 密码
-- `RELEASE_KEY_ALIAS`：签名密钥别名
-- `RELEASE_KEY_PASSWORD`：签名密钥密码
-
-本机构建使用同名的 `RELEASE_KEYSTORE_PATH`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD` 环境变量，或通过 `RELEASE_KEYSTORE_PROPERTIES` 指向仓库外的 `keystore.properties`。缺少签名配置时，Release 构建会明确失败，不会生成未签名安装包。
-
-> 如果项目路径包含中文（例如 `D:\CRPEER\编程\Tsundoku`），`gradle.properties` 中已设置
-> `android.overridePathCheck=true`，否则 AGP 会拒绝构建。
-
-## 书籍存储
-
-书籍按 Mihon 的“一本书 / 系列一个文件夹”方式组织。默认存放在应用私有目录，也可以在应用内 **更多 → 书籍存储位置** 通过系统文件夹选择器改为内部存储顶层的 `Tsundoku` 文件夹（不要选择受限制的系统 `Documents` / `Downloads`）。切换后已有本地书籍会复制迁移，旧位置文件暂时保留。
-
-```
+```text
 [存储位置]/
 └── books/
     └── <书名>/
@@ -118,15 +75,89 @@ app/build/outputs/apk/debug/app-debug.apk
         └── pages/…                          EPUB 解包章节
 ```
 
-元数据默认随书写入 `meta.json`，也可以在设置中改回应用私有目录。外部 SAF 存储模式下，EPUB 解包页作为应用私有阅读缓存保存，原始文件、封面和元数据仍位于用户选择的书籍文件夹中。
+- 默认存储在应用私有目录，可从 **更多 → 书籍存储位置** 通过 Android SAF 文件夹选择器改到内部存储顶层的 `Tsundoku` 文件夹
+- 不要选择系统受限的 `Documents` / `Downloads` 目录
+- 切换目录时会逐本复制迁移并显示进度，旧位置文件保留作为安全备份
+- 元数据默认随书写入 `meta.json`，也可在设置中改回应用私有 `meta/` 目录
+- 外部 SAF 模式下，原始文件、封面、元数据与迁移出的 EPUB 页面保存在用户选择的书籍文件夹中；之后新导入的外部 EPUB 以应用私有 `reader-cache` 作为解包阅读缓存
 
-参考：[Mihon - Storage location](https://mihon.app/docs/faq/storage) · [Mihon - Local source](https://mihon.app/docs/guides/local-source/)
+参考：[Mihon - Storage location](https://mihon.app/docs/faq/storage) · [Mihon - Local source](https://mihon.app/docs/guides/local-source/) · [Mihon - Reader settings](https://mihon.app/docs/guides/reader-settings)
+
+---
+
+## 技术栈
+
+- **Kotlin 2.0.21** + **Jetpack Compose / Material 3**
+- **Room**：书籍、章节、来源、批注与书签持久化，带显式数据库迁移与升级前备份
+- **DataStore**：阅读设置
+- **OkHttp + Jsoup**：网络请求、HTML / EPUB / OPDS / RSS 解析
+- **kotlinx.serialization**：来源规则、Legado 配置与 `meta.json`
+- **Coil**：本地封面与网络封面加载
+- **WebView + CSS 多栏分页**：正文排版、分页、选字批注与高亮
+- **Android SAF（DocumentsContract）**：自定义存储目录与文件迁移
+- 手写依赖容器 `AppContainer`，不依赖 Hilt / Koin
+- 无自研原生代码，不使用 NDK
+- 编译 / 目标 SDK 36，最低 Android 8.0（API 26）
+
+```text
+app/src/main/java/app/tsundoku/reader/
+├── data/
+│   ├── import/      TXT / EPUB / PDF 导入器
+│   ├── local/       Room 实体、DAO、数据库迁移与备份
+│   ├── net/         HTTP 客户端（编码识别、下载）
+│   ├── prefs/       阅读设置
+│   ├── repo/        书库、批注、更新仓库
+│   ├── source/      来源引擎（web / legado / opds / rss）与 JSON 文件解析
+│   └── storage/     书籍目录、SAF、metadata 与存储迁移
+├── domain/model/    领域模型与来源规则定义
+├── di/              AppContainer
+└── ui/              Compose 页面（书架 / 更新 / 发现 / 搜索 / 详情 / 阅读器 / 更多）
+```
+
+---
+
+## 构建与测试
+
+环境要求：
+
+- JDK 17+（推荐 21）
+- Android SDK Platform 36、Build-Tools 36
+- Gradle 由 wrapper 提供（8.14.3）
+
+```bash
+# 单元测试与 Lint
+./gradlew :app:testDebugUnitTest :app:lintDebug
+
+# Debug APK
+./gradlew :app:assembleDebug
+
+# 产物
+app/build/outputs/apk/debug/app-debug.apk
+```
+
+也可以直接用 Android Studio 打开根目录同步构建。
+
+> 如果项目路径包含中文（例如 `D:\CRPEER\编程\Tsundoku`），`gradle.properties` 中已设置
+> `android.overridePathCheck=true`，否则 AGP 会拒绝构建。
+
+### 发布与签名
+
+推送 `v*` 标签会触发 Release 工作流：运行单测与 Lint、构建并验证签名 APK、生成 SHA-256，然后发布到 GitHub Releases。标签版本必须与 `app/build.gradle.kts` 中的 `versionName` 一致；带 `-dev` / `-beta` 等后缀的标签会自动发布为 GitHub Pre-release。
+
+仓库 Actions Secrets 需要配置：
+
+- `RELEASE_KEYSTORE_BASE64`：发布 keystore 的 Base64 内容
+- `RELEASE_STORE_PASSWORD`：keystore 密码
+- `RELEASE_KEY_ALIAS`：签名密钥别名
+- `RELEASE_KEY_PASSWORD`：签名密钥密码
+
+本机构建可使用 `RELEASE_KEYSTORE_PATH`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD` 环境变量，或通过 `RELEASE_KEYSTORE_PROPERTIES` 指向仓库外的 `keystore.properties`。缺少签名配置时，Release 构建会明确失败，不会生成未签名安装包。
 
 ---
 
 ## 编写网页源
 
-添加来源 → 选择「网页源」，粘贴 JSON：
+将下面的配置保存为 `*.json` 文件，在 **添加来源 → 从 JSON 文件导入** 中选择；也可以在高级选项中手动粘贴。
 
 ```json
 {
@@ -170,12 +201,17 @@ app/build/outputs/apk/debug/app-debug.apk
 
 ## 路线图
 
-- [ ] 书库分类 / 标签与排序
-- [ ] 书籍详情页「换源」
-- [ ] 章节批量下载与离线阅读
-- [ ] 阅读器：翻页动画、行距 / 边距设置、TTS
-- [ ] OPDS 搜索（OpenSearch）自动发现
 - [x] 从文件管理器直接「用积读打开」（EPUB / TXT / PDF 自动导入并进入阅读器）
+- [x] 从 JSON 文件导入网页源 / OPDS / RSS / Legado 书源与书源包
+- [x] 默认分页阅读、滚动模式切换、点击 / 滑动 / 音量键翻页
+- [x] 应用内选字批注、高亮、笔记、书签与逐页翻页动画
+- [x] Mihon 风格一书一文件夹、SAF 自定义存储位置与书籍迁移
+- [ ] 书库分类、标签与自定义排序
+- [ ] 书籍详情页「换源」
+- [ ] 章节批量下载与离线缓存管理
+- [ ] 竖排多栏分页
+- [ ] TTS 与自动朗读
+- [ ] OPDS 搜索（OpenSearch）自动发现
 - [ ] 导入词库式 JS 源（类 Mihon 扩展，需沙箱）
 
 ---
