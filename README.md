@@ -24,6 +24,8 @@
 | RSS / Atom | 订阅源当作一本连载书，每篇文章一章 |
 | 本地文件 | EPUB / TXT / PDF |
 
+添加来源时可直接选择 JSON 文件，不需要手动复制粘贴；支持 Tsundoku 网页源 / OPDS / RSS 配置，以及阅读（Legado）的 `bookSource` 单源或书源包。
+
 ### 全局搜索
 - 在所有已启用来源中 **并发** 搜索
 - 每个来源独立展示结果，带「已完成 x/y」进度与失败状态
@@ -36,6 +38,8 @@
 - PDF：基于系统 `PdfRenderer` 渲染，横向翻页
 - 阅读主题：纸质 / 白纸 / 护眼 / 夜间
 - 正文字号 13–34px 可调
+- 默认按页左右翻页，可在阅读设置中切换为整章滚动；音量键在翻页模式下一页页翻，在滚动模式一屏屏滚动
+- 长按选中文字后使用应用内批注工具条完成上色、笔记、复制或搜索，不再与系统选字工具条冲突
 - 目录跳转、上一章 / 下一章、阅读进度自动保存
 
 ---
@@ -99,6 +103,24 @@ app/build/outputs/apk/debug/app-debug.apk
 
 > 如果项目路径包含中文（例如 `D:\CRPEER\编程\Tsundoku`），`gradle.properties` 中已设置
 > `android.overridePathCheck=true`，否则 AGP 会拒绝构建。
+
+## 书籍存储
+
+书籍按 Mihon 的“一本书 / 系列一个文件夹”方式组织。默认存放在应用私有目录，也可以在应用内 **更多 → 书籍存储位置** 通过系统文件夹选择器改为内部存储顶层的 `Tsundoku` 文件夹（不要选择受限制的系统 `Documents` / `Downloads`）。切换后已有本地书籍会复制迁移，旧位置文件暂时保留。
+
+```
+[存储位置]/
+└── books/
+    └── <书名>/
+        ├── book.epub | book.txt | book.pdf   原始文件
+        ├── cover.png                        封面
+        ├── meta.json                        阅读进度、书签与批注
+        └── pages/…                          EPUB 解包章节
+```
+
+元数据默认随书写入 `meta.json`，也可以在设置中改回应用私有目录。外部 SAF 存储模式下，EPUB 解包页作为应用私有阅读缓存保存，原始文件、封面和元数据仍位于用户选择的书籍文件夹中。
+
+参考：[Mihon - Storage location](https://mihon.app/docs/faq/storage) · [Mihon - Local source](https://mihon.app/docs/guides/local-source/)
 
 ---
 

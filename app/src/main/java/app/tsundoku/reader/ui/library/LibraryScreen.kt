@@ -121,8 +121,8 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setCover(book: Book, uri: Uri) {
         viewModelScope.launch {
-            val file = runCatching { container.importer.replaceCover(book, uri) }.getOrNull()
-            if (file == null) {
+            val coverRef = runCatching { container.importer.replaceCover(book, uri) }.getOrNull()
+            if (coverRef == null) {
                 message.value = "封面更新失败"
                 return@launch
             }
@@ -131,7 +131,7 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
                 title = book.title,
                 author = book.author,
                 coverUrl = book.coverUrl,
-                coverPath = file.absolutePath,
+                coverPath = coverRef,
                 description = book.description,
             )
             container.meta.sync(book.id)

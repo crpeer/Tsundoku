@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Source
@@ -56,8 +57,16 @@ import app.tsundoku.reader.ui.common.appViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+data class StorageUiState(
+    val label: String,
+    val busy: Boolean = false,
+    val progress: String? = null,
+)
 
 class MoreViewModel(private val container: AppContainer) : ViewModel() {
 
@@ -68,6 +77,11 @@ class MoreViewModel(private val container: AppContainer) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val message = MutableStateFlow<String?>(null)
+
+    private val _storageState = MutableStateFlow(
+        StorageUiState(label = container.storage.currentRootLabel()),
+    )
+    val storageState: StateFlow<StorageUiState> = _storageState.asStateFlow()
 
     fun import(uri: Uri) {
         viewModelScope.launch {
@@ -89,6 +103,38 @@ class MoreViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.settings.setMetadataInBookDir(value) }
     }
 
+    /** 选择新的 SAF 根目录，并把现有本地书籍复制迁移过去。 */
+    fun changeStorage(uri: Uri) {
+        if (_storageState.value.busy) return
+        viewModelScope.launch {
+            _storageState.update { it.copy(busy = true, progress = "正在准备迁移…") }
+            val result = runCatching {
+                container.storageMigrator.switchTo(uri) { done, total ->
+                    _storageState.update { current ->
+                        current.copy(
+                            progress = if (total > 0) {
+                                "正在复制书籍 $done / $total …"
+                            } else {
+                                "正在切换存储位置…"
+                            },
+                        )
+                    }
+                }
+            }
+            result.onSuccess { migrated ->
+                _storageState.value = StorageUiState(label = container.storage.currentRootLabel())
+                message.value = if (migrated > 0) {
+                    "存储位置已切换，已迁移 $migrated 本书"
+                } else {
+                    "存储位置已切换"
+                }
+            }.onFailure { error ->
+                _storageState.value = StorageUiState(label = container.storage.currentRootLabel())
+                message.value = "切换存储位置失败：${error.message ?: "未知错误"}"
+            }
+        }
+    }
+
     fun consumeMessage() {
         message.value = null
     }
@@ -105,11 +151,15 @@ fun MoreScreen(
     val viewModel = appViewModel { MoreViewModel(it) }
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val sources by viewModel.sources.collectAsStateWithLifecycle()
+    val storageState by viewModel.storageState.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.import(uri)
+    }
+    val storagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) viewModel.changeStorage(uri)
     }
 
     LaunchedEffect(message) {
@@ -161,6 +211,38 @@ fun MoreScreen(
                 )
             }
 
+            item {
+                ListItem(
+                    leadingContent = {
+                        Icon(Icons.Outlined.FolderOpen, contentDescription = null)
+                    },
+                    headlineContent = { Text("书籍存储位置") },
+                    supportingContent = {
+                        Text(
+                            if (storageState.busy) {
+                                storageState.progress ?: "正在迁移书籍…"
+                            } else {
+                                "${storageState.label}\nMihon 风格：一本书一个文件夹（book.* / cover.png / meta.json）"
+                            },
+                        )
+                    },
+                    trailingContent = {
+                        Text(if (storageState.busy) "迁移中" else "更改")
+                    },
+                    modifier = Modifier.clickable(enabled = !storageState.busy) {
+                        storagePicker.launch(null)
+                    },
+                )
+            }
+            item {
+                Text(
+                    "建议在内部存储顶层新建 Tsundoku 文件夹后选择；避免选择系统 Documents / Downloads。迁移完成后旧位置文件会保留。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+
             item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp)) }
             item { SectionTitle("来源", Modifier.padding(horizontal = 16.dp)) }
 
@@ -168,7 +250,7 @@ fun MoreScreen(
                 ListItem(
                     leadingContent = { Icon(Icons.Outlined.Add, contentDescription = null) },
                     headlineContent = { Text("添加来源") },
-                    supportingContent = { Text("网页源 / OPDS 目录 / RSS 订阅") },
+                    supportingContent = { Text("从 JSON 文件导入网页源 / OPDS / RSS / 阅读书源") },
                     modifier = Modifier.clickable(onClick = onAddSource),
                 )
             }

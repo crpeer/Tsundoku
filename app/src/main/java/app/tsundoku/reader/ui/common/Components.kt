@@ -1,5 +1,6 @@
 package app.tsundoku.reader.ui.common
 
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,7 +44,9 @@ fun CoverImage(
     modifier: Modifier = Modifier,
     corner: Int = 10,
 ) {
-    val model: Any? = coverPath?.let { File(it) } ?: coverUrl
+    val model: Any? = coverPath?.let {
+        if (it.startsWith("content://")) Uri.parse(it) else File(it)
+    } ?: coverUrl
     val shape = RoundedCornerShape(corner.dp)
     Box(
         modifier = modifier
