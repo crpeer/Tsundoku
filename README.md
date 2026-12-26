@@ -84,6 +84,19 @@ app/build/outputs/apk/debug/app-debug.apk
 
 也可以直接用 Android Studio 打开根目录同步构建。
 
+### 发布签名
+
+推送 `v*` 标签（例如 `v0.2.0`）会触发 Release 工作流：运行单测与 Lint、构建并验证签名 APK，然后发布到 GitHub Releases。标签版本必须与 `app/build.gradle.kts` 中的 `versionName` 一致。
+
+仓库 Actions Secrets 需要配置：
+
+- `RELEASE_KEYSTORE_BASE64`：发布 keystore 的 Base64 内容
+- `RELEASE_STORE_PASSWORD`：keystore 密码
+- `RELEASE_KEY_ALIAS`：签名密钥别名
+- `RELEASE_KEY_PASSWORD`：签名密钥密码
+
+本机构建使用同名的 `RELEASE_KEYSTORE_PATH`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD` 环境变量，或通过 `RELEASE_KEYSTORE_PROPERTIES` 指向仓库外的 `keystore.properties`。缺少签名配置时，Release 构建会明确失败，不会生成未签名安装包。
+
 > 如果项目路径包含中文（例如 `D:\CRPEER\编程\Tsundoku`），`gradle.properties` 中已设置
 > `android.overridePathCheck=true`，否则 AGP 会拒绝构建。
 
