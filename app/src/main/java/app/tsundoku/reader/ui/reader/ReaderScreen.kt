@@ -126,9 +126,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -178,6 +180,11 @@ data class SearchHit(
 /** 全书搜索跳转后要在正文里定位的请求；[id] 保证同一个关键字重复搜索也能再次触发。 */
 data class FindRequest(val id: Long, val text: String)
 
+enum class SettingsScope(val label: String) {
+    GLOBAL("全局默认"),
+    BOOK("仅本书"),
+}
+
 sealed interface ChapterContent {
     data object Loading : ChapterContent
     data class Ready(val html: String?, val localPath: String?) : ChapterContent
@@ -196,8 +203,21 @@ class ReaderViewModel(
     val chapters: StateFlow<List<Chapter>> = container.library.chapters(bookId)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val settings: StateFlow<ReaderSettings> = container.settings.readerSettings
+    private val globalSettings = container.settings.readerSettings
+    private val bookSettings = container.settings.bookReaderSettings(bookId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val settings: StateFlow<ReaderSettings> = combine(globalSettings, bookSettings) { global, override ->
+        override ?: global
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ReaderSettings())
+
+    val hasBookSettings: StateFlow<Boolean> = bookSettings
+        .map { it != null }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    private val _settingsScope = MutableStateFlow(SettingsScope.GLOBAL)
+    val settingsScope: StateFlow<SettingsScope> = _settingsScope.asStateFlow()
 
     private val _index = MutableStateFlow(initialChapter.coerceAtLeast(0))
     val index: StateFlow<Int> = _index.asStateFlow()
@@ -371,61 +391,97 @@ class ReaderViewModel(
         }
     }
 
-    fun setFontSize(size: Int) {
-        viewModelScope.launch { container.settings.setFontSize(size) }
+    fun setSettingsScope(scope: SettingsScope) {
+        _settingsScope.value = scope
     }
 
-    fun setTheme(theme: ReaderTheme) {
-        viewModelScope.launch { container.settings.setTheme(theme) }
+    fun resetBookSettings() {
+        viewModelScope.launch { container.settings.clearBookReaderSettings(bookId) }
     }
 
-    fun setFontFamily(family: ReaderFontFamily) {
-        viewModelScope.launch { container.settings.setFontFamily(family) }
+    private fun updateSetting(
+        globalChange: suspend () -> Unit,
+        bookChange: (ReaderSettings) -> ReaderSettings,
+    ) {
+        viewModelScope.launch {
+            if (_settingsScope.value == SettingsScope.GLOBAL) {
+                globalChange()
+            } else {
+                val base = bookSettings.value ?: settings.value
+                container.settings.setBookReaderSettings(bookId, bookChange(base))
+            }
+        }
     }
 
-    fun setFontWeight(weight: ReaderFontWeight) {
-        viewModelScope.launch { container.settings.setFontWeight(weight) }
-    }
+    fun setFontSize(size: Int) = updateSetting(
+        globalChange = { container.settings.setFontSize(size) },
+        bookChange = { it.copy(fontSize = size.coerceIn(13, 34)) },
+    )
 
-    fun setLineHeight(value: Float) {
-        viewModelScope.launch { container.settings.setLineHeight(value) }
-    }
+    fun setTheme(theme: ReaderTheme) = updateSetting(
+        globalChange = { container.settings.setTheme(theme) },
+        bookChange = { it.copy(theme = theme) },
+    )
 
-    fun setParagraphSpacing(value: Float) {
-        viewModelScope.launch { container.settings.setParagraphSpacing(value) }
-    }
+    fun setFontFamily(family: ReaderFontFamily) = updateSetting(
+        globalChange = { container.settings.setFontFamily(family) },
+        bookChange = { it.copy(fontFamily = family) },
+    )
 
-    fun setTextIndent(value: Float) {
-        viewModelScope.launch { container.settings.setTextIndent(value) }
-    }
+    fun setFontWeight(weight: ReaderFontWeight) = updateSetting(
+        globalChange = { container.settings.setFontWeight(weight) },
+        bookChange = { it.copy(fontWeight = weight) },
+    )
 
-    fun setHorizontalPadding(value: Int) {
-        viewModelScope.launch { container.settings.setHorizontalPadding(value) }
-    }
+    fun setLineHeight(value: Float) = updateSetting(
+        globalChange = { container.settings.setLineHeight(value) },
+        bookChange = { it.copy(lineHeight = value.coerceIn(1.2f, 2.6f)) },
+    )
 
-    fun setPageAnim(anim: ReaderPageAnim) {
-        viewModelScope.launch { container.settings.setPageAnim(anim) }
-    }
+    fun setParagraphSpacing(value: Float) = updateSetting(
+        globalChange = { container.settings.setParagraphSpacing(value) },
+        bookChange = { it.copy(paragraphSpacing = value.coerceIn(0f, 2f)) },
+    )
 
-    fun setTapZone(zone: ReaderTapZone) {
-        viewModelScope.launch { container.settings.setTapZone(zone) }
-    }
+    fun setTextIndent(value: Float) = updateSetting(
+        globalChange = { container.settings.setTextIndent(value) },
+        bookChange = { it.copy(textIndent = value.coerceIn(0f, 3f)) },
+    )
 
-    fun setVolumeKeys(value: Boolean) {
-        viewModelScope.launch { container.settings.setVolumeKeys(value) }
-    }
+    fun setHorizontalPadding(value: Int) = updateSetting(
+        globalChange = { container.settings.setHorizontalPadding(value) },
+        bookChange = { it.copy(horizontalPadding = value.coerceIn(12, 40)) },
+    )
 
-    fun setLetterSpacing(value: Float) {
-        viewModelScope.launch { container.settings.setLetterSpacing(value) }
-    }
+    fun setPageAnim(anim: ReaderPageAnim) = updateSetting(
+        globalChange = { container.settings.setPageAnim(anim) },
+        bookChange = { it.copy(pageAnim = anim) },
+    )
 
-    fun setWordSpacing(value: Float) {
-        viewModelScope.launch { container.settings.setWordSpacing(value) }
-    }
+    fun setTapZone(zone: ReaderTapZone) = updateSetting(
+        globalChange = { container.settings.setTapZone(zone) },
+        bookChange = { it.copy(tapZone = zone) },
+    )
 
-    fun setJustify(value: Boolean) {
-        viewModelScope.launch { container.settings.setJustify(value) }
-    }
+    fun setVolumeKeys(value: Boolean) = updateSetting(
+        globalChange = { container.settings.setVolumeKeys(value) },
+        bookChange = { it.copy(volumeKeys = value) },
+    )
+
+    fun setLetterSpacing(value: Float) = updateSetting(
+        globalChange = { container.settings.setLetterSpacing(value) },
+        bookChange = { it.copy(letterSpacing = value.coerceIn(0f, 0.3f)) },
+    )
+
+    fun setWordSpacing(value: Float) = updateSetting(
+        globalChange = { container.settings.setWordSpacing(value) },
+        bookChange = { it.copy(wordSpacing = value.coerceIn(0f, 0.5f)) },
+    )
+
+    fun setJustify(value: Boolean) = updateSetting(
+        globalChange = { container.settings.setJustify(value) },
+        bookChange = { it.copy(justify = value) },
+    )
 
     // ---------- 批注 / 书签 / 搜索 ----------
 
@@ -619,13 +675,15 @@ class ReaderViewModel(
 
 
 
-    fun setWritingMode(mode: ReaderWritingMode) {
-        viewModelScope.launch { container.settings.setWritingMode(mode) }
-    }
+    fun setWritingMode(mode: ReaderWritingMode) = updateSetting(
+        globalChange = { container.settings.setWritingMode(mode) },
+        bookChange = { it.copy(writingMode = mode) },
+    )
 
-    fun setLayout(layout: ReaderLayout) {
-        viewModelScope.launch { container.settings.setLayout(layout) }
-    }
+    fun setLayout(layout: ReaderLayout) = updateSetting(
+        globalChange = { container.settings.setLayout(layout) },
+        bookChange = { it.copy(layout = layout) },
+    )
 
     fun consumeMessage() {
         _message.value = null
@@ -719,6 +777,8 @@ fun ReaderScreen(
     val index by viewModel.index.collectAsStateWithLifecycle()
     val content by viewModel.content.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val settingsScope by viewModel.settingsScope.collectAsStateWithLifecycle()
+    val hasBookSettings by viewModel.hasBookSettings.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val initialOffset by viewModel.initialOffset.collectAsStateWithLifecycle()
     val initialRatio by viewModel.initialRatio.collectAsStateWithLifecycle()
@@ -1174,6 +1234,18 @@ fun ReaderScreen(
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
             ) {
+                SettingChips(
+                    title = "设置范围",
+                    options = SettingsScope.entries,
+                    selected = settingsScope,
+                    label = { it.label },
+                    onSelect = viewModel::setSettingsScope,
+                )
+                if (hasBookSettings) {
+                    TextButton(onClick = viewModel::resetBookSettings) {
+                        Text("本书恢复跟随全局默认")
+                    }
+                }
                 SettingSlider(
                     title = "字号",
                     valueLabel = "${settings.fontSize} px",

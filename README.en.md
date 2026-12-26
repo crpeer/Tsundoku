@@ -26,6 +26,8 @@ Read local EPUB, TXT and PDF files, or aggregate web sources, OPDS catalogs, RSS
 - Mihon-style cover grid with adaptive columns
 - Reading progress bars, read chapter counts and recent-reading order
 - Filter the library by title or author
+- Categories, tags and reading status, with sorting by recent reading / title / author / progress and filtering
+- Edit title, author, description, category, tags and manual reading status
 - Import local EPUB / TXT / PDF files, or open them directly from a file manager with “Open with Tsundoku”
 - Book details, custom cover replacement, removal from library and optional `meta.json` retention
 
@@ -51,6 +53,7 @@ Read local EPUB, TXT and PDF files, or aggregate web sources, OPDS catalogs, RSS
 ### Reader
 
 - **Page-based horizontal reading by default**, with whole-chapter scrolling available in reader settings
+- Reader settings can be applied to “Global default” or “This book only”; each book can override settings independently and be reset to follow global defaults again
 - Tap zones (default three-column, L-shaped, Kindle-style, edge, left/right or disabled) and horizontal swipe navigation
 - Volume-key navigation: one page at a time in paged mode, one screen at a time in scroll mode
 - Page transitions: none / slide / cover / fade
@@ -219,7 +222,8 @@ Placeholders: `{{query}}` (URL-encoded) and `{{page}}`.
 - [x] Page-based reading by default, selectable scroll mode, and tap / swipe / volume-key navigation
 - [x] In-app text-selection annotations, highlights, notes, bookmarks and page-turn animations
 - [x] Mihon-style one-folder-per-book storage, SAF custom storage locations and book migration
-- [ ] Library categories, tags and custom sorting
+- [x] Library categories, tags, reading status, sorting/filtering and book metadata editing
+- [x] Per-book reader setting overrides
 - [ ] Change source on the book-details page
 - [ ] Batch chapter downloads and offline cache management
 - [ ] Vertical-writing multi-column pagination

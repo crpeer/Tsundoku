@@ -95,6 +95,7 @@ class BackupCodecTest {
             layout = ReaderLayout.SCROLL,
             metadataInBookDir = false,
         ),
+        bookSettings = mapOf(3L to ReaderSettings(fontSize = 30, theme = ReaderTheme.DARK)),
     )
 
     @Test

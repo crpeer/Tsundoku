@@ -9,6 +9,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,10 +27,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -62,6 +66,7 @@ import androidx.lifecycle.viewModelScope
 import app.tsundoku.reader.di.AppContainer
 import app.tsundoku.reader.domain.model.Book
 import app.tsundoku.reader.domain.model.BookFormat
+import app.tsundoku.reader.domain.model.ReadingStatus
 import app.tsundoku.reader.ui.common.CoverImage
 import app.tsundoku.reader.ui.common.EmptyState
 import app.tsundoku.reader.ui.common.ProgressLine
@@ -70,31 +75,61 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class LibraryViewModel(private val container: AppContainer) : ViewModel() {
 
     private val query = MutableStateFlow("")
+    val sort = MutableStateFlow(LibrarySort.RECENT)
+    val categoryFilter = MutableStateFlow<String?>(null)
+    val statusFilter = MutableStateFlow<ReadingStatus?>(null)
     val importing = MutableStateFlow(false)
     val message = MutableStateFlow<String?>(null)
 
+    val categories: StateFlow<List<String>> = container.library.libraryBooks()
+        .map { list ->
+            list.mapNotNull { it.category?.takeIf { category -> category.isNotBlank() } }
+                .distinct()
+                .sorted()
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     val books: StateFlow<List<Book>> = combine(
-        container.library.libraryBooks(),
-        query,
-    ) { list, keyword ->
-        if (keyword.isBlank()) {
-            list
-        } else {
-            list.filter { book ->
+        container.library.libraryBooks(), query, sort, categoryFilter, statusFilter,
+    ) { list, keyword, sortMode, category, status ->
+        var filtered = list
+        if (keyword.isNotBlank()) {
+            filtered = filtered.filter { book ->
                 book.title.contains(keyword, ignoreCase = true) ||
-                    book.author?.contains(keyword, ignoreCase = true) == true
+                    book.author?.contains(keyword, ignoreCase = true) == true ||
+                    book.category?.contains(keyword, ignoreCase = true) == true ||
+                    book.tags.any { it.contains(keyword, ignoreCase = true) }
             }
+        }
+        if (category != null) filtered = filtered.filter { it.category == category }
+        if (status != null) filtered = filtered.filter { it.readingStatus == status }
+        when (sortMode) {
+            LibrarySort.RECENT -> filtered.sortedWith(
+                compareByDescending<Book> { it.lastReadAt ?: 0L }.thenByDescending { it.updatedAt },
+            )
+            LibrarySort.TITLE -> filtered.sortedBy { it.title.lowercase() }
+            LibrarySort.AUTHOR -> filtered.sortedWith(
+                compareBy<Book> { it.author.orEmpty().lowercase() }.thenBy { it.title.lowercase() },
+            )
+            LibrarySort.PROGRESS -> filtered.sortedByDescending { it.progress }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun setQuery(value: String) {
         query.value = value
+    }
+
+    fun clearFilters() {
+        query.value = ""
+        categoryFilter.value = null
+        statusFilter.value = null
     }
 
     fun import(uri: Uri) {
@@ -144,7 +179,14 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+enum class LibrarySort(val label: String) {
+    RECENT("最近阅读"),
+    TITLE("书名"),
+    AUTHOR("作者"),
+    PROGRESS("阅读进度"),
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun LibraryScreen(
     onOpenReader: (Long) -> Unit,
@@ -152,10 +194,15 @@ fun LibraryScreen(
 ) {
     val viewModel = appViewModel { LibraryViewModel(it) }
     val books by viewModel.books.collectAsStateWithLifecycle()
+    val categories by viewModel.categories.collectAsStateWithLifecycle()
+    val sort by viewModel.sort.collectAsStateWithLifecycle()
+    val categoryFilter by viewModel.categoryFilter.collectAsStateWithLifecycle()
+    val statusFilter by viewModel.statusFilter.collectAsStateWithLifecycle()
     val importing by viewModel.importing.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
 
     var showSearch by rememberSaveable { mutableStateOf(false) }
+    var showFilters by rememberSaveable { mutableStateOf(false) }
     var keyword by rememberSaveable { mutableStateOf("") }
     var menuBook by remember { mutableStateOf<Book?>(null) }
     var pendingDelete by remember { mutableStateOf<Book?>(null) }
@@ -185,6 +232,9 @@ fun LibraryScreen(
                 TopAppBar(
                     title = { Text("书架", fontWeight = FontWeight.SemiBold) },
                     actions = {
+                        IconButton(onClick = { showFilters = !showFilters }) {
+                            Icon(Icons.Outlined.FilterList, contentDescription = "筛选与排序")
+                        }
                         IconButton(onClick = { showSearch = !showSearch }) {
                             Icon(Icons.Outlined.Search, contentDescription = "搜索")
                         }
@@ -228,6 +278,55 @@ fun LibraryScreen(
                         },
                     )
                 }
+                if (showFilters) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text("排序", style = MaterialTheme.typography.labelSmall)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LibrarySort.entries.forEach { option ->
+                                FilterChip(
+                                    selected = sort == option,
+                                    onClick = { viewModel.sort.value = option },
+                                    label = { Text(option.label) },
+                                )
+                            }
+                        }
+                        Text("阅读状态", style = MaterialTheme.typography.labelSmall)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = statusFilter == null,
+                                onClick = { viewModel.statusFilter.value = null },
+                                label = { Text("全部") },
+                            )
+                            ReadingStatus.entries.forEach { option ->
+                                FilterChip(
+                                    selected = statusFilter == option,
+                                    onClick = { viewModel.statusFilter.value = option },
+                                    label = { Text(option.label) },
+                                )
+                            }
+                        }
+                        if (categories.isNotEmpty()) {
+                            Text("分类", style = MaterialTheme.typography.labelSmall)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = categoryFilter == null,
+                                    onClick = { viewModel.categoryFilter.value = null },
+                                    label = { Text("全部") },
+                                )
+                                categories.forEach { option ->
+                                    FilterChip(
+                                        selected = categoryFilter == option,
+                                        onClick = { viewModel.categoryFilter.value = option },
+                                        label = { Text(option) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 if (importing) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
@@ -236,23 +335,27 @@ fun LibraryScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
         if (books.isEmpty()) {
+            val hasFilters = keyword.isNotBlank() || categoryFilter != null || statusFilter != null
             Box(modifier = Modifier.fillMaxSize().padding(padding)) {
                 EmptyState(
-                    title = if (keyword.isBlank()) "书架还是空的" else "没有匹配的书籍",
-                    hint = if (keyword.isBlank()) {
-                        "导入 EPUB / TXT / PDF，或者从「发现」里添加一个来源"
+                    title = if (hasFilters) "没有符合条件的书籍" else "书架还是空的",
+                    hint = if (hasFilters) {
+                        "调整搜索词或筛选条件试试"
                     } else {
-                        "换个关键词试试"
+                        "导入 EPUB / TXT / PDF，或者从「发现」里添加一个来源"
                     },
-                    actionLabel = if (keyword.isBlank()) "导入本地文件" else null,
-                    onAction = if (keyword.isBlank()) {
+                    actionLabel = if (hasFilters) "清除筛选" else "导入本地文件",
+                    onAction = if (hasFilters) {
+                        {
+                            keyword = ""
+                            viewModel.clearFilters()
+                        }
+                    } else {
                         {
                             picker.launch(
                                 arrayOf("application/epub+zip", "text/plain", "application/pdf"),
                             )
                         }
-                    } else {
-                        null
                     },
                 )
             }
@@ -383,6 +486,23 @@ private fun BookCell(
                     .fillMaxWidth()
                     .aspectRatio(0.7f),
             )
+            val badgeText = book.category?.takeIf { it.isNotBlank() }
+                ?: book.readingStatus.takeIf { it != ReadingStatus.UNREAD }?.label
+            if (badgeText != null) {
+                Text(
+                    text = badgeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.9f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
             if (book.format == BookFormat.PDF) {
                 Text(
                     text = "PDF",

@@ -26,6 +26,9 @@ data class BackupBook(
     val lastPositionOffset: Int,
     val pageCount: Int,
     val updatedAt: Long,
+    val category: String? = null,
+    val tags: List<String> = emptyList(),
+    val readingStatus: String = "UNREAD",
     val chapters: List<BackupChapter> = emptyList(),
     val annotations: List<BackupAnnotation> = emptyList(),
     val bookmarks: List<BackupBookmark> = emptyList(),
@@ -86,6 +89,7 @@ data class BackupPayload(
     val sources: List<BackupSource> = emptyList(),
     val books: List<BackupBook> = emptyList(),
     val settings: ReaderSettings? = null,
+    val bookSettings: Map<Long, ReaderSettings> = emptyMap(),
 )
 
 @Serializable

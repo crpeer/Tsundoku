@@ -9,6 +9,7 @@ import app.tsundoku.reader.data.local.toModel
 import app.tsundoku.reader.domain.model.Book
 import app.tsundoku.reader.domain.model.Chapter
 import app.tsundoku.reader.domain.model.ChapterItem
+import app.tsundoku.reader.domain.model.ReadingStatus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -127,6 +128,25 @@ class LibraryRepository(
         coverUrl = coverUrl,
         coverPath = coverPath,
         description = description,
+        updatedAt = System.currentTimeMillis(),
+    )
+
+    suspend fun updateDetails(
+        bookId: Long,
+        title: String,
+        author: String?,
+        description: String?,
+        category: String?,
+        tags: List<String>,
+        readingStatus: ReadingStatus,
+    ) = bookDao.updateDetails(
+        id = bookId,
+        title = title.trim().ifBlank { "未命名书籍" },
+        author = author?.trim()?.takeIf { it.isNotEmpty() },
+        description = description?.trim()?.takeIf { it.isNotEmpty() },
+        category = category?.trim()?.takeIf { it.isNotEmpty() },
+        tags = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(",").takeIf { it.isNotEmpty() },
+        readingStatus = readingStatus.name,
         updatedAt = System.currentTimeMillis(),
     )
 

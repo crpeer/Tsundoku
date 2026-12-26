@@ -89,6 +89,30 @@ interface BookDao {
         updatedAt: Long,
     )
 
+    @Query(
+        """
+        UPDATE books SET
+            title = :title,
+            author = :author,
+            description = :description,
+            category = :category,
+            tags = :tags,
+            readingStatus = :readingStatus,
+            updatedAt = :updatedAt
+        WHERE id = :id
+        """,
+    )
+    suspend fun updateDetails(
+        id: Long,
+        title: String,
+        author: String?,
+        description: String?,
+        category: String?,
+        tags: String?,
+        readingStatus: String,
+        updatedAt: Long,
+    )
+
     @Query("DELETE FROM books WHERE id = :id")
     suspend fun delete(id: Long)
 }

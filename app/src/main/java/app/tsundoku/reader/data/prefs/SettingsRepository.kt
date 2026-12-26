@@ -9,10 +9,13 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import app.tsundoku.reader.domain.model.SourceConfigs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 
 @Serializable
 enum class ReaderTheme(val label: String, val bg: String, val fg: String) {
@@ -227,7 +230,6 @@ class SettingsRepository(private val context: Context) {
     /** 恢复备份时整体替换阅读设置，保持与导出时的字段一一对应。 */
     suspend fun replaceReaderSettings(value: ReaderSettings) {
         context.settingsDataStore.edit { prefs ->
-            prefs.clear()
             prefs[fontSizeKey] = value.fontSize.coerceIn(13, 34)
             prefs[themeKey] = value.theme.name
             prefs[fontFamilyKey] = value.fontFamily.name
@@ -247,5 +249,57 @@ class SettingsRepository(private val context: Context) {
             prefs[volumeKeysKey] = value.volumeKeys
             prefs[highlightOpacityKey] = value.highlightOpacity.coerceIn(0.1f, 0.8f)
         }
+    }
+
+    // ---------- 每本书独立覆盖 ----------
+
+    fun bookReaderSettings(bookId: Long): Flow<ReaderSettings?> =
+        context.settingsDataStore.data.map { prefs ->
+            prefs[bookReaderSettingsKey(bookId)]?.let { raw ->
+                runCatching { SourceConfigs.json.decodeFromString<ReaderSettings>(raw) }.getOrNull()
+            }
+        }
+
+    suspend fun setBookReaderSettings(bookId: Long, value: ReaderSettings) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[bookReaderSettingsKey(bookId)] = SourceConfigs.json.encodeToString(value)
+        }
+    }
+
+    suspend fun clearBookReaderSettings(bookId: Long) {
+        context.settingsDataStore.edit { prefs ->
+            prefs.remove(bookReaderSettingsKey(bookId))
+        }
+    }
+
+    suspend fun allBookReaderSettings(): Map<Long, ReaderSettings> {
+        val prefs = context.settingsDataStore.data.first()
+        return prefs.asMap().mapNotNull { (key, value) ->
+            if (!key.name.startsWith(BOOK_SETTINGS_PREFIX)) return@mapNotNull null
+            val id = key.name.removePrefix(BOOK_SETTINGS_PREFIX).toLongOrNull() ?: return@mapNotNull null
+            val raw = value as? String ?: return@mapNotNull null
+            val settings = runCatching { SourceConfigs.json.decodeFromString<ReaderSettings>(raw) }.getOrNull()
+                ?: return@mapNotNull null
+            id to settings
+        }.toMap()
+    }
+
+    suspend fun replaceBookReaderSettings(values: Map<Long, ReaderSettings>) {
+        context.settingsDataStore.edit { prefs ->
+            prefs.asMap().keys
+                .map { it.name }
+                .filter { it.startsWith(BOOK_SETTINGS_PREFIX) }
+                .forEach { prefs.remove(stringPreferencesKey(it)) }
+            values.forEach { (bookId, settings) ->
+                prefs[bookReaderSettingsKey(bookId)] = SourceConfigs.json.encodeToString(settings)
+            }
+        }
+    }
+
+    private fun bookReaderSettingsKey(bookId: Long) =
+        stringPreferencesKey("$BOOK_SETTINGS_PREFIX$bookId")
+
+    private companion object {
+        const val BOOK_SETTINGS_PREFIX = "reader_book_settings_"
     }
 }

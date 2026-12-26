@@ -4,6 +4,7 @@ import app.tsundoku.reader.domain.model.Book
 import app.tsundoku.reader.domain.model.BookFormat
 import app.tsundoku.reader.domain.model.BookSourceInfo
 import app.tsundoku.reader.domain.model.Chapter
+import app.tsundoku.reader.domain.model.ReadingStatus
 import app.tsundoku.reader.domain.model.SourceType
 
 fun BookEntity.toModel(chapterCount: Int = 0, readCount: Int = 0): Book = Book(
@@ -24,6 +25,9 @@ fun BookEntity.toModel(chapterCount: Int = 0, readCount: Int = 0): Book = Book(
     totalChapters = chapterCount,
     readChapters = readCount,
     lastPositionOffset = lastPositionOffset,
+    category = category,
+    tags = tags.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+    readingStatus = ReadingStatus.fromName(readingStatus),
 )
 
 fun BookWithStats.toModel(): Book = book.toModel(chapterCount, readCount)

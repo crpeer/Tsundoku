@@ -53,7 +53,12 @@ class BackupService(
             restoreBooks(payload.books, sourceMap)
         }
         payload.settings?.let { settings.replaceReaderSettings(it) }
-        for (bookId in restoredBookIds) {
+        settings.replaceBookReaderSettings(
+            payload.bookSettings.mapNotNull { (oldBookId, value) ->
+                restoredBookIds[oldBookId]?.let { it to value }
+            }.toMap(),
+        )
+        for (bookId in restoredBookIds.values) {
             meta.sync(bookId)
         }
         payload.toSummary()
@@ -94,6 +99,9 @@ class BackupService(
                 lastPositionOffset = book.lastPositionOffset,
                 pageCount = book.pageCount,
                 updatedAt = book.updatedAt,
+                category = book.category,
+                tags = book.tags.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() },
+                readingStatus = book.readingStatus,
                 chapters = chapterDao.getChapters(book.id).map { chapter ->
                     BackupChapter(
                         idx = chapter.idx,
@@ -138,6 +146,7 @@ class BackupService(
             sources = sources,
             books = books,
             settings = settings.readerSettings.first(),
+            bookSettings = settings.allBookReaderSettings(),
         )
     }
 
@@ -181,13 +190,13 @@ class BackupService(
     private suspend fun restoreBooks(
         backupBooks: List<BackupBook>,
         sourceIdMap: Map<Long, Long>,
-    ): List<Long> {
+    ): Map<Long, Long> {
         val bookDao = database.bookDao()
         val chapterDao = database.chapterDao()
         val annotationDao = database.annotationDao()
         val bookmarkDao = database.bookmarkDao()
         val existingBooks = bookDao.getAll().toMutableList()
-        val restoredIds = mutableListOf<Long>()
+        val restoredIds = linkedMapOf<Long, Long>()
 
         for (backup in backupBooks) {
             val sourceId = sourceIdMap[backup.sourceBackupId] ?: backup.sourceBackupId
@@ -215,6 +224,9 @@ class BackupService(
                 lastPositionOffset = backup.lastPositionOffset,
                 pageCount = backup.pageCount,
                 updatedAt = backup.updatedAt,
+                category = backup.category,
+                tags = backup.tags.joinToString(",").takeIf { it.isNotEmpty() },
+                readingStatus = backup.readingStatus,
             )
             val bookId = if (match != null) {
                 bookDao.update(entity)
@@ -277,7 +289,7 @@ class BackupService(
                     ),
                 )
             }
-            restoredIds += bookId
+            restoredIds[backup.backupId] = bookId
         }
         return restoredIds
     }

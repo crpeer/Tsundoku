@@ -4,6 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,26 +22,33 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +64,7 @@ import app.tsundoku.reader.domain.model.Book
 import app.tsundoku.reader.domain.model.BookDetails
 import app.tsundoku.reader.domain.model.BookFormat
 import app.tsundoku.reader.domain.model.Chapter
+import app.tsundoku.reader.domain.model.ReadingStatus
 import app.tsundoku.reader.domain.model.SourceType
 import app.tsundoku.reader.ui.common.CoverImage
 import app.tsundoku.reader.ui.common.appViewModel
@@ -280,6 +290,34 @@ class BookDetailViewModel(
         }
     }
 
+    fun updateDetails(
+        title: String,
+        author: String?,
+        description: String?,
+        category: String?,
+        tagsText: String,
+        readingStatus: ReadingStatus,
+    ) {
+        val book = _state.value.book ?: return
+        viewModelScope.launch {
+            val result = runCatching {
+                container.library.updateDetails(
+                    bookId = book.id,
+                    title = title,
+                    author = author,
+                    description = description,
+                    category = category,
+                    tags = tagsText.split(',', '，').map { it.trim() }.filter { it.isNotEmpty() },
+                    readingStatus = readingStatus,
+                )
+                container.meta.sync(book.id)
+            }
+            _state.update {
+                it.copy(message = result.fold({ "已更新书籍信息" }, { error -> "更新失败：${error.message}" }))
+            }
+        }
+    }
+
     fun consumeOpenReader() {
         _state.update { it.copy(pendingOpenBookId = null) }
     }
@@ -289,7 +327,7 @@ class BookDetailViewModel(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun BookDetailScreen(
     bookId: Long,
@@ -300,6 +338,7 @@ fun BookDetailScreen(
     val viewModel = appViewModel { BookDetailViewModel(it, bookId, remote) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    var showEdit by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.message) {
         state.message?.let {
@@ -334,6 +373,11 @@ fun BookDetailScreen(
                     }
                 },
                 actions = {
+                    if (book != null) {
+                        IconButton(onClick = { showEdit = true }) {
+                            Icon(Icons.Outlined.Edit, contentDescription = "编辑书籍信息")
+                        }
+                    }
                     if (book != null && book.sourceId != Book.LOCAL_SOURCE_ID) {
                         IconButton(onClick = viewModel::refreshChapters) {
                             Icon(Icons.Outlined.Refresh, contentDescription = "更新目录")
@@ -400,6 +444,21 @@ fun BookDetailScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        book?.let { b ->
+                            val extras = listOfNotNull(
+                                b.category?.takeIf { it.isNotBlank() },
+                                b.readingStatus.takeIf { it != ReadingStatus.UNREAD }?.label,
+                                b.tags.takeIf { it.isNotEmpty() }?.joinToString(" ") { "#$it" },
+                            ).joinToString(" · ")
+                            if (extras.isNotBlank()) {
+                                Text(
+                                    text = extras,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -518,5 +577,84 @@ fun BookDetailScreen(
                 }
             }
         }
+    }
+
+    if (showEdit && book != null) {
+        var titleDraft by remember(book.id) { mutableStateOf(book.title) }
+        var authorDraft by remember(book.id) { mutableStateOf(book.author.orEmpty()) }
+        var descriptionDraft by remember(book.id) { mutableStateOf(book.description.orEmpty()) }
+        var categoryDraft by remember(book.id) { mutableStateOf(book.category.orEmpty()) }
+        var tagsDraft by remember(book.id) { mutableStateOf(book.tags.joinToString(", ")) }
+        var statusDraft by remember(book.id) { mutableStateOf(book.readingStatus) }
+        AlertDialog(
+            onDismissRequest = { showEdit = false },
+            title = { Text("编辑书籍信息") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = titleDraft,
+                        onValueChange = { titleDraft = it },
+                        label = { Text("书名") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = authorDraft,
+                        onValueChange = { authorDraft = it },
+                        label = { Text("作者") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = descriptionDraft,
+                        onValueChange = { descriptionDraft = it },
+                        label = { Text("简介") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = categoryDraft,
+                        onValueChange = { categoryDraft = it },
+                        label = { Text("分类") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = tagsDraft,
+                        onValueChange = { tagsDraft = it },
+                        label = { Text("标签（逗号分隔）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text("阅读状态", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ReadingStatus.entries.forEach { option ->
+                            FilterChip(
+                                selected = statusDraft == option,
+                                onClick = { statusDraft = option },
+                                label = { Text(option.label) },
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.updateDetails(
+                        title = titleDraft,
+                        author = authorDraft,
+                        description = descriptionDraft,
+                        category = categoryDraft,
+                        tagsText = tagsDraft,
+                        readingStatus = statusDraft,
+                    )
+                    showEdit = false
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEdit = false }) { Text("取消") }
+            },
+        )
     }
 }

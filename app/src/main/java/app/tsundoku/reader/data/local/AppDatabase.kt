@@ -17,6 +17,6 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         /** 改表结构时 +1，并在 [DatabaseMigrations] 里补上对应迁移。 */
-        const val VERSION = 3
+        const val VERSION = 4
     }
 }

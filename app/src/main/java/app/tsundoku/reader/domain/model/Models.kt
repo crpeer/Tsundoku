@@ -1,5 +1,19 @@
 package app.tsundoku.reader.domain.model
 
+/** 用户手动维护的阅读状态，和章节自动进度相互独立。 */
+enum class ReadingStatus(val label: String) {
+    UNREAD("未读"),
+    READING("在读"),
+    FINISHED("已读"),
+    PAUSED("搁置"),
+    ;
+
+    companion object {
+        fun fromName(name: String?): ReadingStatus =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: UNREAD
+    }
+}
+
 /** 书籍文件的格式。 */
 enum class BookFormat(val label: String) {
     EPUB("EPUB"),
@@ -62,6 +76,9 @@ data class Book(
     val readChapters: Int = 0,
     /** 当前章节内的位置：滚动偏移（CSS px）或翻页页码。 */
     val lastPositionOffset: Int = 0,
+    val category: String? = null,
+    val tags: List<String> = emptyList(),
+    val readingStatus: ReadingStatus = ReadingStatus.UNREAD,
 ) {
     val progress: Float
         get() = when {

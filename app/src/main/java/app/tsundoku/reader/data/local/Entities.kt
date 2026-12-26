@@ -1,5 +1,6 @@
 package app.tsundoku.reader.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -24,6 +25,13 @@ data class BookEntity(
     val lastPositionOffset: Int = 0,
     val pageCount: Int,
     val updatedAt: Long,
+    /** 用户自定义分类；null 表示未分类。 */
+    val category: String? = null,
+    /** 逗号分隔的用户标签。 */
+    val tags: String? = null,
+    /** ReadingStatus.name；与自动阅读进度分开保存。 */
+    @ColumnInfo(defaultValue = "UNREAD")
+    val readingStatus: String = "UNREAD",
 )
 
 @Entity(
