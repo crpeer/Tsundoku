@@ -51,13 +51,18 @@ import app.tsundoku.reader.domain.model.BookSourceInfo
 import app.tsundoku.reader.domain.model.SearchItem
 import app.tsundoku.reader.ui.common.CoverImage
 import app.tsundoku.reader.ui.common.appViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 
 class GlobalSearchViewModel(private val container: AppContainer) : ViewModel() {
 
@@ -104,35 +109,70 @@ class GlobalSearchViewModel(private val container: AppContainer) : ViewModel() {
                 _searching.value = false
                 return@launch
             }
+            val semaphore = Semaphore(SEARCH_CONCURRENCY)
             coroutineScope {
                 sources.forEach { info ->
                     launch {
-                        val source: BookSource? = container.sources.build(info)
-                        val result = runCatching { source?.search(keyword, 1).orEmpty() }
-                        _results.update { list ->
-                            list.map { entry ->
-                                if (entry.source.id != info.id) {
-                                    entry
-                                } else {
-                                    result.fold(
-                                        onSuccess = {
-                                            entry.copy(items = it, status = Status.DONE)
-                                        },
-                                        onFailure = {
-                                            entry.copy(
-                                                status = Status.ERROR,
-                                                error = it.message ?: "搜索失败",
-                                            )
-                                        },
-                                    )
+                        semaphore.withPermit {
+                            val source: BookSource? = container.sources.build(info)
+                            val result: Result<List<SearchItem>> = try {
+                                val items = when {
+                                    source == null -> throw IllegalStateException("来源配置无法解析")
+                                    !source.supportsSearch -> throw IllegalStateException("该书源未提供可用的搜索规则")
+                                    else -> withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
+                                        source.search(keyword, 1)
+                                    } ?: throw IllegalStateException("搜索超时（${SEARCH_TIMEOUT_MS / 1000} 秒）")
+                                }
+                                Result.success(items)
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (error: Throwable) {
+                                Result.failure(error)
+                            }
+                            _results.update { list ->
+                                list.map { entry ->
+                                    if (entry.source.id != info.id) {
+                                        entry
+                                    } else {
+                                        result.fold(
+                                            onSuccess = {
+                                                entry.copy(items = it, status = Status.DONE, error = null)
+                                            },
+                                            onFailure = {
+                                                entry.copy(
+                                                    status = Status.ERROR,
+                                                    error = it.message ?: "搜索失败",
+                                                )
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-            _searching.value = false
+            if (isActive) _searching.value = false
         }
+    }
+
+    fun cancelSearch() {
+        job?.cancel()
+        _searching.value = false
+        _results.update { list ->
+            list.map { entry ->
+                if (entry.status == Status.LOADING) {
+                    entry.copy(status = Status.ERROR, error = "已停止")
+                } else {
+                    entry
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val SEARCH_CONCURRENCY = 12
+        const val SEARCH_TIMEOUT_MS = 12_000L
     }
 }
 
@@ -214,7 +254,11 @@ fun GlobalSearchScreen(
                             text = "已完成 $finished/${results.size}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
                         )
+                        if (searching) {
+                            TextButton(onClick = viewModel::cancelSearch) { Text("停止") }
+                        }
                     }
                     if (searching) {
                         LinearProgressIndicator(

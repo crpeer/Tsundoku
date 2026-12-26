@@ -12,6 +12,9 @@ import app.tsundoku.reader.domain.model.SearchItem
 interface BookSource {
     val info: BookSourceInfo
 
+    /** 是否具备可用于搜索的基本规则；用于跳过明显无法工作的来源。 */
+    val supportsSearch: Boolean get() = true
+
     /** 关键字搜索，page 从 1 开始。 */
     suspend fun search(query: String, page: Int = 1): List<SearchItem>
 

@@ -26,7 +26,12 @@ object LegadoExplore {
     fun parse(raw: String): List<BrowseCategory> {
         if (raw.isBlank()) return emptyList()
         val trimmed = raw.trim()
-        return if (trimmed.startsWith("[")) parseJson(trimmed) else parseText(trimmed)
+        val parsed = if (trimmed.startsWith("[")) {
+            parseJson(trimmed).ifEmpty { parseText(trimmed) }
+        } else {
+            parseText(trimmed)
+        }
+        return parsed.distinctBy { it.name to it.url }
     }
 
     private fun parseJson(raw: String): List<BrowseCategory> = runCatching {
@@ -60,7 +65,13 @@ object LegadoExplore {
         return result
     }
 
-    /** 只接受 http(s) 地址。 */
-    private fun isUsable(url: String): Boolean =
-        url.startsWith("http://") || url.startsWith("https://") || url.startsWith("/")
+    /** 接受绝对或相对地址；脚本驱动的入口跳过，避免发出非法请求。 */
+    private fun isUsable(url: String): Boolean {
+        val value = url.trim()
+        if (value.isEmpty()) return false
+        val lower = value.lowercase()
+        if (lower.startsWith("@js:") || lower.contains("<js>") || lower.contains("@js:")) return false
+        if (lower.startsWith("javascript:") || lower.startsWith("data:")) return false
+        return true
+    }
 }

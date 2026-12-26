@@ -114,9 +114,12 @@ class BookStorage(private val context: Context) {
 
     fun currentRootLabel(): String =
         if (externalTreeUri == null) {
-            "应用私有目录（默认）"
+            StoragePathFormatter.privateBooksPath(context.filesDir)
         } else {
-            prefs.getString(KEY_TREE_LABEL, null)?.takeIf { it.isNotBlank() } ?: "外部文件夹"
+            StoragePathFormatter.treeBooksPath(
+                treeUri = checkNotNull(externalTreeUri),
+                displayName = prefs.getString(KEY_TREE_LABEL, null),
+            )
         }
 
     /** 用户通过系统文件夹选择器选定新根目录；同时持久化读写权限。 */

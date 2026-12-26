@@ -33,6 +33,11 @@ class LegadoSource(
 
     private val headers: Map<String, String> by lazy { parseHeader(config.header) }
 
+    override val supportsSearch: Boolean
+        get() = config.searchUrl.isNotBlank() &&
+            hasUsableRule(config.search.bookList) &&
+            !containsScript(config.searchUrl)
+
     /** Legado 的 bookSourceUrl 允许带 `#标签` / `##标签` 后缀，这里只取真正的站点地址。 */
     private val origin: String = config.baseUrl.substringBefore("##").substringBefore('#').trim().trimEnd('/')
 
@@ -41,82 +46,221 @@ class LegadoSource(
         if (config.searchUrl.isBlank() || rule.bookList.isBlank()) {
             throw SourceException("该书源未提供搜索规则")
         }
+        if (containsScript(config.searchUrl) || !hasUsableRule(rule.bookList)) {
+            throw SourceException("该书源的搜索规则使用了 JS，当前版本暂不支持")
+        }
+        if (query.isBlank()) return emptyList()
+        if (page > 1 && !hasPagePlaceholder(config.searchUrl)) return emptyList()
         val (html, url) = fetchHtml(config.searchUrl, query = query, page = page)
+        LegadoJson.parse(html)?.let { root ->
+            val items = LegadoJson.parseItems(
+                root = root,
+                listRule = rule.bookList,
+                nameRule = rule.name,
+                bookUrlRule = rule.bookUrl,
+                coverRule = rule.coverUrl,
+                authorRule = rule.author,
+                introRule = rule.intro,
+                baseUrl = url,
+            )
+            if (items.isEmpty()) throw SourceException("接口返回 JSON，但搜索规则没有匹配到数据（需要 JSONPath 规则）")
+            return items
+        }
         val doc = RuleParser.parse(html, url)
         val base = doc.baseUri().ifBlank { url }
-        val items = LegadoRule.elements(doc, rule.bookList).mapNotNull { element ->
-            val title = textOf(element, rule.name, base)
-            val link = LegadoRule.value(element, rule.bookUrl, base)?.trim().orEmpty()
-            if (title.isEmpty() || link.isEmpty()) return@mapNotNull null
-            SearchItem(
-                title = title,
-                url = RuleParser.resolveUrl(fill(link), base),
-                cover = LegadoRule.value(element, rule.coverUrl, base),
-                author = LegadoRule.value(element, rule.author, base),
-                description = LegadoRule.value(element, rule.intro, base),
-            )
-        }.distinctBy { it.url }
-        if (items.isEmpty()) throw SourceException("没有解析到搜索结果（规则可能不支持）")
+        val items = parseItems(
+            doc = doc,
+            base = base,
+            listRule = rule.bookList,
+            nameRule = rule.name,
+            bookUrlRule = rule.bookUrl,
+            coverRule = rule.coverUrl,
+            authorRule = rule.author,
+            introRule = rule.intro,
+        )
+        if (items.isEmpty()) throw SourceException("没有解析到搜索结果（规则可能与当前网页不匹配）")
         return items
     }
 
     override suspend fun browse(url: String?, page: Int): List<SearchItem> {
         val target = url?.takeIf { it.isNotBlank() } ?: return emptyList()
-        if (page > 1 && !target.contains("{{page}}") && !target.contains("{{page-1}}")) {
-            return emptyList()
-        }
+        if (containsScript(target)) throw SourceException("该书源的发现地址使用了 JS，当前版本暂不支持")
+        if (page > 1 && !hasPagePlaceholder(target)) return emptyList()
         val (html, fetchUrl) = fetchHtml(target, page = page)
+
+        // 优先用 explore 规则；为空或解析不到时再尝试 search 规则（很多源两者结构一致）。
+        val explore = config.explore
+        val attempts = buildList {
+            if (explore.bookList.isNotBlank()) {
+                add(
+                    BrowseRuleSet(
+                        listRule = explore.bookList,
+                        nameRule = explore.name.ifBlank { config.search.name },
+                        bookUrlRule = explore.bookUrl.ifBlank { config.search.bookUrl },
+                        coverRule = explore.coverUrl.ifBlank { config.search.coverUrl },
+                        authorRule = explore.author.ifBlank { config.search.author },
+                        introRule = explore.intro.ifBlank { config.search.intro },
+                    ),
+                )
+            }
+            if (config.search.bookList.isNotBlank() && config.search.bookList != explore.bookList) {
+                add(
+                    BrowseRuleSet(
+                        listRule = config.search.bookList,
+                        nameRule = config.search.name,
+                        bookUrlRule = config.search.bookUrl,
+                        coverRule = config.search.coverUrl,
+                        authorRule = config.search.author,
+                        introRule = config.search.intro,
+                    ),
+                )
+            }
+        }
+        if (attempts.isEmpty()) throw SourceException("该书源未提供分类列表规则")
+
+        LegadoJson.parse(html)?.let { root ->
+            for (attempt in attempts) {
+                if (!hasUsableRule(attempt.listRule)) continue
+                val items = LegadoJson.parseItems(
+                    root = root,
+                    listRule = attempt.listRule,
+                    nameRule = attempt.nameRule,
+                    bookUrlRule = attempt.bookUrlRule,
+                    coverRule = attempt.coverRule,
+                    authorRule = attempt.authorRule,
+                    introRule = attempt.introRule,
+                    baseUrl = fetchUrl,
+                )
+                if (items.isNotEmpty()) return items
+            }
+            throw SourceException("接口返回 JSON，但发现规则没有匹配到书籍（需要 JSONPath 规则）")
+        }
+
         val doc = RuleParser.parse(html, fetchUrl)
         val base = doc.baseUri().ifBlank { fetchUrl }
 
-        // 优先用 explore 规则；没有就用 search 规则凑合（很多源两者结构一致）。
-        val explore = config.explore
-        val listRule = explore.bookList.ifBlank { config.search.bookList }
-        if (listRule.isBlank()) throw SourceException("该书源未提供分类列表规则")
-        val items = LegadoRule.elements(doc, listRule).mapNotNull { element ->
-            val title = textOfOr(element, explore.name.ifBlank { config.search.name }, base)
-            val link = LegadoRule.value(element, explore.bookUrl.ifBlank { config.search.bookUrl }, base)
-                ?.trim().orEmpty()
-            if (title.isEmpty() || link.isEmpty()) return@mapNotNull null
-            SearchItem(
-                title = title,
-                url = RuleParser.resolveUrl(fill(link), base),
-                cover = LegadoRule.value(
-                    element,
-                    explore.coverUrl.ifBlank { config.search.coverUrl },
-                    base,
-                ),
-                author = LegadoRule.value(
-                    element,
-                    explore.author.ifBlank { config.search.author },
-                    base,
-                ),
-                description = LegadoRule.value(
-                    element,
-                    explore.intro.ifBlank { config.search.intro },
-                    base,
-                ),
+        var sawScriptRule = false
+        for (attempt in attempts) {
+            if (!hasUsableRule(attempt.listRule)) {
+                sawScriptRule = true
+                continue
+            }
+            val items = parseItems(
+                doc = doc,
+                base = base,
+                listRule = attempt.listRule,
+                nameRule = attempt.nameRule,
+                bookUrlRule = attempt.bookUrlRule,
+                coverRule = attempt.coverRule,
+                authorRule = attempt.authorRule,
+                introRule = attempt.introRule,
             )
-        }.distinctBy { it.url }
-        if (items.isEmpty()) throw SourceException("没有解析到分类结果（规则可能不支持）")
-        return items
+            if (items.isNotEmpty()) return items
+        }
+        if (sawScriptRule && attempts.all { !hasUsableRule(it.listRule) }) {
+            throw SourceException("该书源的分类列表规则使用了 JS，当前版本暂不支持")
+        }
+        throw SourceException("没有解析到分类结果（规则可能与当前网页不匹配）")
     }
+
+    private data class BrowseRuleSet(
+        val listRule: String,
+        val nameRule: String,
+        val bookUrlRule: String,
+        val coverRule: String,
+        val authorRule: String,
+        val introRule: String,
+    )
+
+    private fun parseItems(
+        doc: Element,
+        base: String,
+        listRule: String,
+        nameRule: String,
+        bookUrlRule: String,
+        coverRule: String,
+        authorRule: String,
+        introRule: String,
+    ): List<SearchItem> = LegadoRule.elements(doc, listRule).mapNotNull { element ->
+        val title = textOfOr(element, nameRule, base)
+        val link = linkOf(element, bookUrlRule, base)
+        if (title.isEmpty() || link.isEmpty()) return@mapNotNull null
+        SearchItem(
+            title = title,
+            url = link,
+            cover = resolveOptionalUrl(LegadoRule.value(element, coverRule, base), base),
+            author = LegadoRule.value(element, authorRule, base)?.trim()?.takeIf { it.isNotEmpty() },
+            description = LegadoRule.value(element, introRule, base)?.trim()?.takeIf { it.isNotEmpty() },
+        )
+    }.distinctBy { it.url }
+
+    private fun linkOf(element: Element, rule: String, base: String): String {
+        if (rule.isNotBlank() && !containsScript(rule)) {
+            LegadoRule.value(element, rule, base)?.trim()?.takeIf { it.isNotEmpty() }?.let { value ->
+                return RuleParser.resolveUrl(fill(value), base)
+            }
+        }
+        val anchor = if (element.tagName().equals("a", ignoreCase = true)) {
+            element
+        } else {
+            element.selectFirst("a[href]")
+        }
+        val raw = anchor?.absUrl("href")?.ifBlank { anchor?.attr("href").orEmpty() }.orEmpty().trim()
+        return if (raw.isEmpty()) "" else RuleParser.resolveUrl(fill(raw), base)
+    }
+
+    private fun resolveOptionalUrl(raw: String?, base: String): String? =
+        raw?.let(::fill)?.trim()?.takeIf { it.isNotEmpty() }?.let { RuleParser.resolveUrl(it, base) }
 
     override fun categories(): List<BrowseCategory> = LegadoExplore.parse(config.exploreUrl)
 
-    private fun textOfOr(element: Element, rule: String, base: String): String =
-        if (rule.isBlank()) element.text().trim() else LegadoRule.value(element, rule, base).orEmpty().trim()
+    private fun textOfOr(element: Element, rule: String, base: String): String {
+        if (rule.isNotBlank() && hasUsableRule(rule)) {
+            LegadoRule.value(element, rule, base).orEmpty().trim().takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        return element.select("a").firstOrNull { it.text().isNotBlank() }?.text()?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: element.text().trim()
+    }
 
     override suspend fun details(url: String): BookDetails {
         val (html, fetchUrl) = fetchHtml(url)
         val doc = RuleParser.parse(html, fetchUrl)
         val base = doc.baseUri().ifBlank { fetchUrl }
         val rule = config.bookInfo
+        val ruledTitle = if (rule.name.isBlank() || !hasUsableRule(rule.name)) {
+            ""
+        } else {
+            LegadoRule.value(doc, rule.name, base).orEmpty().trim()
+        }
+        val title = ruledTitle
+            .ifBlank {
+                metaContent(
+                    doc,
+                    "meta[property=og:novel:book_name]",
+                    "meta[property=og:title]",
+                ).orEmpty()
+            }
+            .ifBlank { doc.selectFirst("h1")?.text()?.trim().orEmpty() }
+            .ifBlank { doc.title().trim() }
+        val author = LegadoRule.value(doc, rule.author, base)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: metaContent(doc, "meta[property=og:novel:author]", "meta[name=author]")
+        val cover = resolveOptionalUrl(
+            LegadoRule.value(doc, rule.coverUrl, base)
+                ?: metaContent(doc, "meta[property=og:image]", "meta[name=og:image]"),
+            base,
+        )
+        val description = LegadoRule.value(doc, rule.intro, base)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: metaContent(
+                doc,
+                "meta[property=og:description]",
+                "meta[name=description]",
+            )
         return BookDetails(
-            title = textOf(doc, rule.name, base).ifBlank { doc.title() },
-            author = LegadoRule.value(doc, rule.author, base),
-            cover = LegadoRule.value(doc, rule.coverUrl, base),
-            description = LegadoRule.value(doc, rule.intro, base),
+            title = title.ifBlank { "未命名书籍" },
+            author = author,
+            cover = cover,
+            description = description,
             url = url,
         )
     }
@@ -124,7 +268,10 @@ class LegadoSource(
     override suspend fun chapters(bookUrl: String): List<ChapterItem> {
         val rule = config.toc
         if (rule.chapterList.isBlank()) throw SourceException("该书源未提供目录规则")
-        val listRule = rule.chapterList.trim().removePrefix("-").removePrefix("+")
+        if (!hasUsableRule(rule.chapterList)) {
+            throw SourceException("该书源目录规则使用了 JS，当前版本暂不支持")
+        }
+        val listRule = rule.chapterList.trim()
         if (listRule.isBlank()) throw SourceException("该书源目录列表规则为空")
 
         var pageUrl = bookUrl
@@ -148,10 +295,10 @@ class LegadoSource(
         while (pages < MAX_TOC_PAGES) {
             pages++
             LegadoRule.elements(currentDoc, listRule).forEach { element ->
-                val title = textOf(element, rule.chapterName, currentBase)
-                val link = LegadoRule.value(element, rule.chapterUrl, currentBase)?.trim().orEmpty()
+                val title = textOfOr(element, rule.chapterName, currentBase)
+                val link = linkOf(element, rule.chapterUrl, currentBase)
                 if (title.isNotEmpty() && link.isNotEmpty()) {
-                    chapters.putIfAbsent(RuleParser.resolveUrl(fill(link), currentBase), title)
+                    chapters.putIfAbsent(link, title)
                 }
             }
             if (rule.nextTocUrl.isBlank()) break
@@ -164,7 +311,7 @@ class LegadoSource(
             currentBase = currentDoc.baseUri().ifBlank { nextPage.second }
             visitedPages += nextPage.second
         }
-        if (chapters.isEmpty()) throw SourceException("没有解析到目录（规则可能不支持）")
+        if (chapters.isEmpty()) throw SourceException("没有解析到目录（规则可能与当前网页不匹配）")
         return chapters.entries.mapIndexed { index, (link, title) ->
             ChapterItem(title = title, url = link, index = index)
         }
@@ -172,6 +319,9 @@ class LegadoSource(
 
     override suspend fun content(chapterUrl: String): String {
         val rule = config.content
+        if (!hasUsableRule(rule.content)) {
+            throw SourceException("该书源正文规则使用了 JS，当前版本暂不支持")
+        }
         val result = ContentPaginator.collect(
             firstUrl = chapterUrl,
             maxPages = ContentPaginator.DEFAULT_MAX_PAGES,
@@ -194,7 +344,7 @@ class LegadoSource(
         val container = LegadoRule.node(doc, rule.content) ?: doc.body()
         container.select("script,style,iframe,noscript").remove()
         container.select("img").forEach { image ->
-            val raw = image.attr("data-src").ifBlank { image.attr("src") }
+            val raw = image.attr("data-original").ifBlank { image.attr("data-src").ifBlank { image.attr("src") } }
             if (raw.isNotBlank()) image.attr("src", RuleParser.resolveUrl(raw, pageUrl))
         }
         container.select("a").forEach { anchor ->
@@ -205,13 +355,27 @@ class LegadoSource(
             null
         } else {
             LegadoRule.value(doc, rule.nextContentUrl, pageUrl)
-                ?.let { RuleParser.resolveUrl(it, pageUrl) }
+                ?.let { RuleParser.resolveUrl(fill(it), pageUrl) }
         }
         return ContentPaginator.ParsedPage(container.html(), next)
     }
 
-    private fun textOf(element: Element, rule: String, base: String): String =
-        if (rule.isBlank()) element.text().trim() else LegadoRule.value(element, rule, base).orEmpty().trim()
+    private fun metaContent(root: Element, vararg selectors: String): String? =
+        selectors.firstNotNullOfOrNull { selector ->
+            root.selectFirst(selector)?.attr("content")?.trim()?.takeIf { it.isNotEmpty() }
+        }
+
+    private fun containsScript(raw: String): Boolean {
+        val lower = raw.lowercase()
+        return lower.contains("@js:") || lower.contains("<js") || lower.contains("</js>")
+    }
+
+    private fun hasUsableRule(rule: String): Boolean = rule.split("||").any { candidate ->
+        val trimmed = candidate.trim()
+        trimmed.isNotEmpty() && !trimmed.startsWith("@js:", ignoreCase = true) && !containsScript(trimmed)
+    }
+
+    private fun hasPagePlaceholder(raw: String): Boolean = pagePattern.containsMatchIn(raw)
 
     private data class UrlOptions(
         val method: String = "GET",
@@ -233,11 +397,19 @@ class LegadoSource(
     ): Pair<String, String> {
         val prepared = when {
             page != null -> fillPlaceholders(rawUrl, query.orEmpty(), page)
-            query != null -> rawUrl.replace("{{key}}", URLEncoder.encode(query, "UTF-8")).replace("{{baseUrl}}", origin)
+            query != null -> fillSearchQuery(rawUrl, query)
             else -> fill(rawUrl)
         }
         val (urlPart, options) = parseUrlOptions(prepared)
+        if (containsScript(urlPart)) throw SourceException("该书源请求地址使用了 JS，当前版本暂不支持")
+        val unknown = unknownPlaceholder.find(urlPart)?.groupValues?.getOrNull(1)
+        if (unknown != null) {
+            throw SourceException("该书源地址使用了暂不支持的动态占位符：{{$unknown}}")
+        }
         val finalUrl = RuleParser.resolveUrl(fill(urlPart).trim(), baseUrl)
+        if (!finalUrl.startsWith("http://") && !finalUrl.startsWith("https://")) {
+            throw SourceException("无效的来源地址：${urlPart.take(120)}")
+        }
         val requestBody = options.body?.let { body ->
             if (page != null) fillPlaceholders(body, query.orEmpty(), page) else fill(body)
         }
@@ -250,7 +422,36 @@ class LegadoSource(
             charset = options.charset,
             retries = (options.retry ?: NetworkClient.DEFAULT_RETRIES).coerceIn(0, 5),
         )
+        if (html.isBlank()) {
+            throw SourceException("站点返回空内容，书源可能已失效或需要登录 / 浏览器验证")
+        }
+        val lower = html.lowercase()
+        if (looksLikeBrowserChallenge(lower)) {
+            throw SourceException("站点启用了浏览器验证，当前版本暂不支持绕过验证")
+        }
+        if (looksLikeJsShell(lower)) {
+            throw SourceException("页面由 JavaScript 动态渲染，当前版本暂不支持 WebView / JS 书源")
+        }
         return html to finalUrl
+    }
+
+    private fun looksLikeBrowserChallenge(lowerHtml: String): Boolean =
+        lowerHtml.contains("cf-chl") || lowerHtml.contains("challenge-platform")
+
+    private fun looksLikeJsShell(lowerHtml: String): Boolean {
+        val hasLikelyContent = lowerHtml.contains("class=\"book") ||
+            lowerHtml.contains("<article") ||
+            lowerHtml.contains("<main") ||
+            lowerHtml.contains("<table") ||
+            lowerHtml.length > 30_000
+        val noscriptJs = lowerHtml.contains("<noscript>") &&
+            (lowerHtml.contains("javascript") || lowerHtml.contains("启用javascript")) &&
+            !hasLikelyContent
+        val emptyAppShell = (lowerHtml.contains("id=\"app\"") || lowerHtml.contains("id='app'")) &&
+            (lowerHtml.contains("type=\"module\"") || lowerHtml.contains("type='module'")) &&
+            lowerHtml.contains("</script>") &&
+            !hasLikelyContent
+        return noscriptJs || emptyAppShell
     }
 
     private fun parseUrlOptions(raw: String): Pair<String, UrlOptions> {
@@ -271,17 +472,19 @@ class LegadoSource(
     }
 
     private fun applyReplaceRegex(rule: String, html: String): String {
-        if (rule.isBlank()) return html
-        val pieces = rule.split("##", limit = 2)
+        val trimmed = rule.trim()
+        if (trimmed.isBlank()) return html
+        val leadingSeparator = trimmed.startsWith("##")
+        val pieces = if (leadingSeparator) trimmed.removePrefix("##").split("##", limit = 2) else trimmed.split("##", limit = 2)
         val pattern = pieces.first().trim()
         if (pattern.isEmpty()) return html
         val replacement = pieces.getOrElse(1) { "" }
         return runCatching { Regex(pattern).replace(html, replacement) }.getOrDefault(html)
     }
 
-    /** 支持 `{{key}}`、`{{page}}`、`{{page-1}}`、`{{page+1}}`、`{{baseUrl}}`。 */
+    /** 支持 `{{key}}`、`{{searchKey}}`、旧式 `%s`、`{{page}}`、`{{page±n}}`、`{{baseUrl}}`。 */
     private fun fillPlaceholders(raw: String, query: String, page: Int): String {
-        var out = raw.replace("{{key}}", URLEncoder.encode(query, "UTF-8"))
+        var out = fillSearchQuery(raw, query)
         out = pagePattern.replace(out) { match ->
             val offset = match.groupValues[1].replace(" ", "").toIntOrNull() ?: 0
             (page + offset).toString()
@@ -289,7 +492,17 @@ class LegadoSource(
         return out.replace("{{baseUrl}}", origin)
     }
 
+    private fun fillSearchQuery(raw: String, query: String): String {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        var out = raw.replace("{{key}}", encoded).replace("{{searchKey}}", encoded)
+        if (!raw.contains("{{key}}") && !raw.contains("{{searchKey}}") && out.contains("%s")) {
+            out = out.replaceFirst("%s", encoded)
+        }
+        return out.replace("{{baseUrl}}", origin)
+    }
+
     private val pagePattern = Regex("""\{\{\s*page\s*([+-]\s*\d+)?\s*\}\}""")
+    private val unknownPlaceholder = Regex("""\{\{\s*([^{}]+?)\s*\}\}""")
 
     private fun fill(raw: String): String = raw.replace("{{baseUrl}}", origin)
 

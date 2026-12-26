@@ -7,20 +7,32 @@
 `data/source/legado/`
 
 - `LegadoRule`：规则翻译
-  - 选择器 `class.xxx` / `id.xxx` / `tag.xxx` / 原生 CSS
+  - 选择器 `class.xxx` / `id.xxx` / `tag.xxx` / 多 class / 原生 CSS
   - 链式下钻 `class.list@tag.a@href`，索引 `tr.0`、`a.1`、`td.-1`
-  - 取值 `text` / `ownText` / `html` / `all` / `href` / `src` / 任意属性（`title`、`alt` 等按属性取，不再当 URL 解析）
-  - 兜底 `||`，后处理 `##正则` 与 `##正则##替换`
+  - 列表与取值规则都支持 `||` 逐项回退；列表规则以 `-` 开头时倒序
+  - 取值 `text` / `ownText` / `html` / `all` / `href` / `src` / 任意属性；兼容不带 `@` 的 `href`、`ownText` 写法
+  - 全局后处理 `##正则`（删除匹配）与 `##正则##替换`
   - 占位符 `{{key}}` / `{{page}}` / `{{page-1}}` / `{{page+1}}` / `{{baseUrl}}`
   - `bookSourceUrl` 上的 `#标签` / `##标签` 会剥掉
-- `LegadoSource`：search / details / chapters（含 `tocUrl`）/ content
+  - 基础 JSONPath：`$.data.books[*]`、`$.name`、`{$.id}` 链接模板
+- `LegadoSource`：search / browse（自动加载 `exploreUrl` 分类）/ details（含 OpenGraph 回退）/ chapters（含 `tocUrl`）/ content
   - 默认带 `Referer`（站点根）与 `Accept-Language`，源自带 `header` 会覆盖
 - `LegadoImporter`：导入 JSON（对象或数组），原样保存每个源的 JSON，便于后续扩展
+- 发现页：有分类时自动加载第一个分类；没有分类但支持搜索时自动打开搜索框；请求 15 秒超时并可取消
+- 失败提示：空响应、HTTP 403、浏览器验证、JavaScript / WebView 单页应用和规则不匹配会分别提示原因
 
-**不支持（会返回空/抛错，界面提示换源）**：`@js:`、`<js>`、`@get:{变量}`、`&&` 合并、`%%`、
-`searchUrl` 的 POST/body、登录与 Cookie 流程、`exploreUrl`（发现页浏览）。
+**不支持（会返回空/抛错并提示原因）**：执行 `@js:` / `<js>` 脚本、`@get:{变量}`、`&&` 合并、`%%`、
+WebView 渲染、浏览器验证绕过、登录与交互式验证码流程。
 
-## 实测（2026-11-15，模拟器 + 本机网络）
+## 实测（2026-12-26，模拟器 + 本机网络）
+
+- 「轻之文库」发现页 JSON 榜单自动解析并显示 9 本书（含封面/作者）；搜索「龙族」返回 9 条结果；点开可加载 1618 章目录
+- 「换源」将书架中的《龙族》从「文本小说」切到「轻之文库」后，来源、封面、简介、6 章目录与阅读进度均正确更新
+- 「换源小说」域名已跳转到广告页并返回 HTTP 204；界面明确提示“站点返回空内容”，不再误报规则不匹配
+- 「轻小说机翻机器人」是纯 JS 单页应用；界面明确提示需要 WebView / JS，当前版本暂不支持
+- 「稷下书院」「笔下文学」返回 HTTP 403，界面直接显示 HTTP 403 与 URL
+
+## 早期巡检（2026-11-15，模拟器 + 本机网络）
 
 用 `LegadoProbeTest` 巡检前 120 个「小说」源（关键词「龙族」，并发 10，单源 20s 超时）：
 

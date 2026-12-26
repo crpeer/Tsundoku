@@ -34,6 +34,19 @@ class LegadoExploreTest {
     }
 
     @Test
+    fun acceptsRelativeUrlsAndRemovesDuplicates() {
+        val raw = """
+            [{"title":"全部","url":"list/all/{{page}}.html"},
+             {"title":"全部","url":"list/all/{{page}}.html"},
+             {"title":"排行","url":"/rank/{{page}}.html"}]
+        """.trimIndent()
+        val categories = LegadoExplore.parse(raw)
+        assertEquals(2, categories.size)
+        assertEquals("list/all/{{page}}.html", categories[0].url)
+        assertEquals("/rank/{{page}}.html", categories[1].url)
+    }
+
+    @Test
     fun skipsJsDrivenEntries() {
         val raw = """
             分组

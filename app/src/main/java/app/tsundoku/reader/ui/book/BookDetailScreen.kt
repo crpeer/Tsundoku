@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -68,11 +69,15 @@ import app.tsundoku.reader.domain.model.ReadingStatus
 import app.tsundoku.reader.domain.model.SourceType
 import app.tsundoku.reader.ui.common.CoverImage
 import app.tsundoku.reader.ui.common.appViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class RemoteBook(
     val sourceId: Long,
@@ -90,10 +95,12 @@ class BookDetailViewModel(
 
     data class State(
         val loading: Boolean = true,
+        val loadingStage: String? = null,
         val book: Book? = null,
         val chapters: List<Chapter> = emptyList(),
         val details: BookDetails? = null,
         val error: String? = null,
+        val sourceName: String? = null,
         val busy: Boolean = false,
         val message: String? = null,
         val addedBookId: Long? = null,
@@ -103,6 +110,7 @@ class BookDetailViewModel(
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
     private var observingBookId: Long? = null
+    private var loadJob: Job? = null
 
     init {
         when {
@@ -117,7 +125,14 @@ class BookDetailViewModel(
         observingBookId = targetId
         viewModelScope.launch {
             container.library.book(targetId).collect { book ->
-                _state.update { it.copy(book = book, loading = false) }
+                val sourceName = when {
+                    book == null -> null
+                    book.sourceId == Book.LOCAL_SOURCE_ID -> "本地书籍"
+                    else -> runCatching { container.sources.sourceById(book.sourceId)?.info?.name }.getOrNull()
+                }
+                _state.update {
+                    it.copy(book = book, loading = false, loadingStage = null, sourceName = sourceName)
+                }
             }
         }
         viewModelScope.launch {
@@ -127,20 +142,51 @@ class BookDetailViewModel(
         }
     }
 
+    fun retryLoad() {
+        if (remote != null) loadRemote()
+    }
+
     private fun loadRemote() {
         val target = remote ?: return
-        viewModelScope.launch {
-            _state.update { it.copy(loading = true) }
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            _state.update {
+                it.copy(loading = true, loadingStage = "正在读取书籍详情…", error = null)
+            }
             val source = runCatching { container.sources.sourceById(target.sourceId) }.getOrNull()
             if (source == null) {
                 _state.update { it.copy(loading = false, error = "来源不存在或已停用") }
                 return@launch
             }
-            val details = runCatching { source.details(target.url) }.getOrNull()
-            val chapterItems = runCatching { source.chapters(target.url) }.getOrDefault(emptyList())
+            _state.update { it.copy(sourceName = source.info.name) }
+            val details = try {
+                withTimeoutOrNull(DETAIL_TIMEOUT_MS) { source.details(target.url) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Throwable) {
+                null
+            }
+            if (!isActive) return@launch
+            _state.update { it.copy(loadingStage = "正在读取章节目录…") }
+            var chapterFailure: Throwable? = null
+            val chapterItems = try {
+                withTimeoutOrNull(CHAPTER_TIMEOUT_MS) { source.chapters(target.url) }.orEmpty()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                chapterFailure = error
+                emptyList()
+            }
+            if (!isActive) return@launch
+            val chapterError = when {
+                chapterItems.isNotEmpty() || source.info.type == SourceType.OPDS -> null
+                chapterFailure != null -> "目录加载失败：${chapterFailure.message ?: "规则可能不匹配当前网页"}"
+                else -> "目录加载超时（${CHAPTER_TIMEOUT_MS / 1000} 秒），站点可能无法访问或被网络拦截"
+            }
             _state.update {
                 it.copy(
                     loading = false,
+                    loadingStage = null,
                     details = details,
                     chapters = chapterItems.map { item ->
                         Chapter(
@@ -153,11 +199,7 @@ class BookDetailViewModel(
                             read = false,
                         )
                     },
-                    error = if (source.info.type != SourceType.OPDS && chapterItems.isEmpty()) {
-                        "没有解析到章节目录"
-                    } else {
-                        null
-                    },
+                    error = chapterError,
                 )
             }
         }
@@ -325,6 +367,11 @@ class BookDetailViewModel(
     fun consumeMessage() {
         _state.update { it.copy(message = null) }
     }
+
+    private companion object {
+        const val DETAIL_TIMEOUT_MS = 12_000L
+        const val CHAPTER_TIMEOUT_MS = 18_000L
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -334,6 +381,7 @@ fun BookDetailScreen(
     remote: RemoteBook?,
     onBack: () -> Unit,
     onRead: (Long, Int) -> Unit,
+    onSwitchSource: (Long) -> Unit = {},
 ) {
     val viewModel = appViewModel { BookDetailViewModel(it, bookId, remote) }
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -432,6 +480,9 @@ fun BookDetailScreen(
                         Text(
                             text = buildString {
                                 append(book?.format?.label ?: "在线")
+                                state.sourceName?.takeIf { it.isNotBlank() }?.let { name ->
+                                    if (book != null) append(" · ").append(name)
+                                }
                                 if (state.chapters.isNotEmpty()) {
                                     append(" · ").append(state.chapters.size).append(" 章")
                                 }
@@ -476,6 +527,13 @@ fun BookDetailScreen(
                             Icon(Icons.Outlined.PlayArrow, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
                             Text(if (book.lastReadAt == null) "开始阅读" else "继续阅读")
+                        }
+                        if (book.sourceId != Book.LOCAL_SOURCE_ID) {
+                            OutlinedButton(onClick = { onSwitchSource(book.id) }) {
+                                Icon(Icons.Outlined.SwapHoriz, contentDescription = null)
+                                Spacer(Modifier.width(4.dp))
+                                Text("换源")
+                            }
                         }
                     } else {
                         Button(
@@ -559,21 +617,35 @@ fun BookDetailScreen(
 
             if (state.loading) {
                 item {
-                    Box(
+                    Column(
                         modifier = Modifier.fillMaxWidth().padding(32.dp),
-                        contentAlignment = Alignment.Center,
-                    ) { CircularProgressIndicator() }
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        CircularProgressIndicator()
+                        state.loadingStage?.let { stage ->
+                            Text(
+                                text = stage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 10.dp),
+                            )
+                        }
+                    }
                 }
             }
 
             if (state.error != null && state.chapters.isEmpty()) {
                 item {
-                    Text(
-                        text = state.error.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp),
-                    )
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = state.error.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        if (remote != null) {
+                            TextButton(onClick = viewModel::retryLoad) { Text("重试加载") }
+                        }
+                    }
                 }
             }
         }

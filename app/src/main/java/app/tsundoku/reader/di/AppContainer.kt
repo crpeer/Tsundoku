@@ -13,6 +13,7 @@ import app.tsundoku.reader.data.net.NetworkClient
 import app.tsundoku.reader.data.prefs.SettingsRepository
 import app.tsundoku.reader.data.repo.AnnotationRepository
 import app.tsundoku.reader.data.repo.LibraryRepository
+import app.tsundoku.reader.data.repo.SourceSwitchRepository
 import app.tsundoku.reader.data.repo.UpdatesRepository
 import app.tsundoku.reader.data.source.SourceManager
 import app.tsundoku.reader.data.source.SourceDiagnostics
@@ -71,6 +72,13 @@ class AppContainer(private val app: Application) {
     val library = LibraryRepository(
         database.bookDao(),
         database.chapterDao(),
+        transaction = { block -> database.withTransaction { block() } },
+    )
+    val sourceSwitch = SourceSwitchRepository(
+        bookDao = database.bookDao(),
+        chapterDao = database.chapterDao(),
+        annotationDao = database.annotationDao(),
+        bookmarkDao = database.bookmarkDao(),
         transaction = { block -> database.withTransaction { block() } },
     )
     val sources = SourceManager(database.sourceDao(), network)

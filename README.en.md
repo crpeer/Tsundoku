@@ -30,13 +30,14 @@ Read local EPUB, TXT and PDF files, or aggregate web sources, OPDS catalogs, RSS
 - Edit title, author, description, category, tags and manual reading status
 - Import local EPUB / TXT / PDF files, or open them directly from a file manager with “Open with Tsundoku”
 - Book details, custom cover replacement, removal from library and optional `meta.json` retention
+- Source switching on book details: searches other sources by title, keeps reading progress and maps chapters, annotations and bookmarks where possible
 
 ### Sources
 
 | Type | Description |
 | --- | --- |
 | Web source | Declarative JSON rules using CSS selectors for search, chapter lists and content, with no coding required |
-| Legado (阅读) | Supports single `bookSource` objects and source packs imported directly from JSON files, with filtering before import; supports CSS / XPath, GET / POST, headers, cookies, paginated chapter lists and content replacement, but no sandboxed JS yet |
+| Legado (阅读) | Supports single `bookSource` objects and source packs imported directly from JSON files, with filtering before import; supports CSS / XPath / basic JSONPath, discovery categories, GET / POST, headers, cookies, paginated chapter lists and content replacement. JS / WebView rules report an explicit error; script execution is not supported yet |
 | OPDS | Standard catalog protocol with folder navigation and automatic download/import |
 | RSS / Atom | Treats a subscription feed as a serialized book, with each entry as a chapter |
 | Local files | EPUB / TXT / PDF |
@@ -224,7 +225,7 @@ Placeholders: `{{query}}` (URL-encoded) and `{{page}}`.
 - [x] Mihon-style one-folder-per-book storage, SAF custom storage locations and book migration
 - [x] Library categories, tags, reading status, sorting/filtering and book metadata editing
 - [x] Per-book reader setting overrides
-- [ ] Change source on the book-details page
+- [x] Change source on the book-details page
 - [ ] Batch chapter downloads and offline cache management
 - [ ] Vertical-writing multi-column pagination
 - [ ] TTS and read-aloud playback

@@ -31,6 +31,7 @@ import androidx.navigation.navArgument
 import app.tsundoku.reader.di.AppContainer
 import app.tsundoku.reader.ui.book.BookDetailScreen
 import app.tsundoku.reader.ui.book.RemoteBook
+import app.tsundoku.reader.ui.book.SourceSwitchScreen
 import app.tsundoku.reader.ui.browse.BrowseScreen
 import app.tsundoku.reader.ui.browse.SourceBrowseScreen
 import app.tsundoku.reader.ui.library.LibraryScreen
@@ -49,6 +50,7 @@ object Routes {
     const val BROWSE = "browse"
     const val MORE = "more"
     const val BOOK = "book/{bookId}"
+    const val SOURCE_SWITCH = "source_switch/{bookId}"
     const val READER = "reader/{bookId}?chapter={chapter}"
     const val SOURCE = "source/{sourceId}"
     const val GLOBAL_SEARCH = "global_search?q={q}"
@@ -59,6 +61,7 @@ object Routes {
     const val REMOTE = "remote?sourceId={sourceId}&url={url}&title={title}&cover={cover}&author={author}"
 
     fun book(id: Long) = "book/$id"
+    fun sourceSwitch(id: Long) = "source_switch/$id"
     fun reader(id: Long, chapter: Int = -1) = "reader/$id?chapter=$chapter"
     fun source(id: Long) = "source/$id"
 
@@ -198,6 +201,19 @@ fun AppRoot(
                     remote = null,
                     onBack = { navController.popBackStack() },
                     onRead = { id, chapter -> navController.navigate(Routes.reader(id, chapter)) },
+                    onSwitchSource = { id -> navController.navigate(Routes.sourceSwitch(id)) },
+                )
+            }
+
+            composable(
+                route = Routes.SOURCE_SWITCH,
+                arguments = listOf(navArgument("bookId") { type = NavType.LongType }),
+            ) { entry ->
+                val bookId = entry.arguments?.getLong("bookId") ?: -1L
+                SourceSwitchScreen(
+                    bookId = bookId,
+                    onBack = { navController.popBackStack() },
+                    onDone = { navController.popBackStack() },
                 )
             }
 
@@ -263,6 +279,9 @@ fun AppRoot(
                                 author = item.author,
                             ),
                         )
+                    },
+                    onDiagnose = { source ->
+                        navController.navigate(Routes.diagnose(source.id, source.name))
                     },
                 )
             }

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Source
 import androidx.compose.material.icons.outlined.UploadFile
@@ -47,6 +48,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -228,6 +230,7 @@ fun MoreScreen(
     val healthChecking by viewModel.healthChecking.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val uriHandler = LocalUriHandler.current
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -264,7 +267,7 @@ fun MoreScreen(
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text("积读", style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        "Mihon 风格的多来源电子书阅读器 · v${BuildConfig.VERSION_NAME}",
+                        "多来源电子书阅读器 · v${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -305,7 +308,7 @@ fun MoreScreen(
                             if (storageState.busy) {
                                 storageState.progress ?: "正在迁移书籍…"
                             } else {
-                                "${storageState.label}\nMihon 风格：一本书一个文件夹（book.* / cover.png / meta.json）"
+                                "当前路径：${storageState.label}"
                             },
                         )
                     },
@@ -468,6 +471,33 @@ fun MoreScreen(
                 )
             }
             item {
+                ListItem(
+                    leadingContent = { Icon(Icons.Outlined.Info, contentDescription = null) },
+                    headlineContent = { Text("当前版本") },
+                    supportingContent = {
+                        Text("v${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）")
+                    },
+                )
+            }
+            item {
+                ListItem(
+                    leadingContent = { Icon(Icons.Outlined.Link, contentDescription = null) },
+                    headlineContent = { Text("GitHub 仓库") },
+                    supportingContent = { Text(REPOSITORY_URL) },
+                    trailingContent = { Text("打开") },
+                    modifier = Modifier.clickable {
+                        runCatching { uriHandler.openUri(REPOSITORY_URL) }
+                    },
+                )
+            }
+            item {
+                ListItem(
+                    leadingContent = { Icon(Icons.Outlined.Description, contentDescription = null) },
+                    headlineContent = { Text("开源许可") },
+                    supportingContent = { Text("MIT License") },
+                )
+            }
+            item {
                 Spacer(Modifier.height(8.dp))
             }
         }
@@ -492,3 +522,5 @@ fun MoreScreen(
         )
     }
 }
+
+private const val REPOSITORY_URL = "https://github.com/crpeer/Tsundoku"

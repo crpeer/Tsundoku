@@ -70,6 +70,32 @@ interface BookDao {
     @Query(
         """
         UPDATE books SET
+            sourceId = :sourceId,
+            url = :url,
+            coverUrl = COALESCE(:coverUrl, coverUrl),
+            author = COALESCE(author, :author),
+            description = COALESCE(:description, description),
+            lastChapterIndex = :chapterIndex,
+            lastPositionOffset = 0,
+            pageCount = 0,
+            updatedAt = :updatedAt
+        WHERE id = :id
+        """,
+    )
+    suspend fun updateSource(
+        id: Long,
+        sourceId: Long,
+        url: String,
+        coverUrl: String?,
+        author: String?,
+        description: String?,
+        chapterIndex: Int,
+        updatedAt: Long,
+    )
+
+    @Query(
+        """
+        UPDATE books SET
             title = :title,
             author = COALESCE(:author, author),
             coverUrl = COALESCE(:coverUrl, coverUrl),

@@ -36,6 +36,205 @@ class LegadoRuleTest {
     }
 
     @Test
+    fun indexedPrefixedSelectorsAndArbitraryAttributesWork() {
+        val doc = Jsoup.parse(
+            """
+                <div class="meta">
+                  <a href="/one">One</a>
+                  <a href="/two" data-url="/real-two">Two</a>
+                </div>
+            """.trimIndent(),
+            "https://example.com/",
+        )
+        assertEquals("One", LegadoRule.value(doc, "class.meta@tag.a.0@text", "https://example.com/"))
+        assertEquals(
+            "https://example.com/real-two",
+            LegadoRule.value(doc, "class.meta@tag.a.1@data-url", "https://example.com/"),
+        )
+        val reversed = LegadoRule.elements(doc, "-class.meta@tag.a")
+        assertEquals(2, reversed.size)
+        assertEquals("Two", reversed.first().text())
+    }
+
+    @Test
+    fun listFallbackBareGettersMultiClassAndGlobalPostWork() {
+        val doc = Jsoup.parse(
+            """
+                <div class="library">
+                  <ul><li><a class="bookname" href="/book/7"> 作者甲 丨 轻之文库 </a><span class="author">甲</span></li></ul>
+                </div>
+                <div class="list bg rank"><li>排行书<a href="/book/8">详情</a></li></div>
+            """.trimIndent(),
+            "https://example.com/",
+        )
+        val library = LegadoRule.elements(doc, ".missing@li||.library@li")
+        val ranking = LegadoRule.elements(doc, "class.list bg rank@li")
+        assertEquals(1, library.size)
+        assertEquals(1, ranking.size)
+        assertEquals(
+            "https://example.com/book/7",
+            LegadoRule.value(library.single(), "a@href", "https://example.com/"),
+        )
+        assertEquals("排行书", LegadoRule.value(ranking.single(), "ownText", "https://example.com/"))
+        assertEquals(
+            "作者甲",
+            LegadoRule.value(library.single(), "a@text||span@text##\\s*丨.+$", "https://example.com/"),
+        )
+    }
+
+    @Test
+    fun browseFallsBackToSearchRuleAndStopsAfterLastPage() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            server.enqueue(MockResponse().setBody("""<div class="item"><a href="/book/1">Book One</a></div>"""))
+            server.enqueue(MockResponse().setBody("""<div class="item"><a href="/book/2">Book Two</a></div>"""))
+            val config = LegadoSourceConfig(
+                name = "发现测试",
+                baseUrl = server.url("/").toString(),
+                searchUrl = "/search?q={{key}}",
+                search = LegadoSearchRule(bookList = "div.item", name = "a@text", bookUrl = "a@href"),
+                explore = LegadoExploreRule(bookList = "@js:return []"),
+            )
+            val source = LegadoSource(sourceInfo(), config, NetworkClient(minHostIntervalMs = 0))
+            val items = source.browse(server.url("/").toString() + "list/{{page}}.html", page = 1)
+            assertEquals(listOf("Book One"), items.map { it.title })
+            assertEquals("/list/1.html", server.takeRequest().path)
+
+            // 没有 {{page}} 的搜索地址只能在第 1 页翻动，不能反复请求同一页。
+            assertEquals(1, source.search("hello", page = 1).size)
+            assertTrue(source.search("hello", page = 2).isEmpty())
+            assertEquals(2, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun detailsUseMetaFallbacksWhenRulesAreBlank() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            server.enqueue(
+                MockResponse().setBody(
+                    """
+                        <html><head>
+                          <title>站点标题 - 页面</title>
+                          <meta property="og:novel:book_name" content="真正的书名">
+                          <meta property="og:novel:author" content="作者甲">
+                          <meta property="og:image" content="/cover.jpg">
+                          <meta property="og:description" content="一段简介">
+                        </head><body>整页正文不应成为书名</body></html>
+                    """.trimIndent(),
+                ),
+            )
+            val source = LegadoSource(sourceInfo(), LegadoSourceConfig(name = "详情测试", baseUrl = server.url("/").toString()), NetworkClient(minHostIntervalMs = 0))
+            val details = source.details(server.url("/book/1").toString())
+            assertEquals("真正的书名", details.title)
+            assertEquals("作者甲", details.author)
+            assertEquals(server.url("/cover.jpg").toString(), details.cover)
+            assertEquals("一段简介", details.description)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun emptyResponseAndJsShellGiveActionableErrors() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val config = LegadoSourceConfig(
+                name = "空页面源",
+                baseUrl = server.url("/").toString(),
+                searchUrl = "/search?q={{key}}",
+                search = LegadoSearchRule(bookList = "li", name = "@text", bookUrl = "a@href"),
+            )
+            val source = LegadoSource(sourceInfo(), config, NetworkClient(minHostIntervalMs = 0))
+            server.enqueue(MockResponse().setResponseCode(204))
+            val emptyError = runCatching { source.search("test", 1) }.exceptionOrNull()?.message.orEmpty()
+            assertTrue(emptyError.contains("空内容"))
+
+            server.enqueue(
+                MockResponse().setBody(
+                    """<html><body><div id="app"></div><noscript>本页面需要浏览器启用JavaScript</noscript><script type="module" src="/app.js"></script></body></html>""",
+                ),
+            )
+            val jsError = runCatching { source.search("test", 1) }.exceptionOrNull()?.message.orEmpty()
+            assertTrue(jsError.contains("JavaScript"))
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun chaptersFallBackToVisibleTextWhenTitleRuleIsJs() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            server.enqueue(MockResponse().setBody("""<div class="chapter"><a href="/c1">第一章 启程</a></div>"""))
+            val config = LegadoSourceConfig(
+                name = "目录回退源",
+                baseUrl = server.url("/").toString(),
+                toc = LegadoTocRule(
+                    chapterList = ".chapter",
+                    chapterName = "@js:return title",
+                    chapterUrl = "a@href",
+                ),
+            )
+            val source = LegadoSource(sourceInfo(), config, NetworkClient(minHostIntervalMs = 0))
+            val chapters = source.chapters(server.url("/book/1").toString())
+            assertEquals(1, chapters.size)
+            assertEquals("第一章 启程", chapters.single().title)
+            assertEquals(server.url("/c1").toString(), chapters.single().url)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun browseSupportsJsonApiRulesAndLinkTemplates() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            server.enqueue(
+                MockResponse().setBody(
+                    """
+                        {"code":0,"data":{"books":[
+                          {"id":102788,"name":"龙族/映画之谜","author":"粉丝","about":"简介","coverUrl":"https://s.com/cover.jpg","cat":{"1":"幻想","2":"战斗"}}
+                        ]}}
+                    """.trimIndent(),
+                ),
+            )
+            val config = LegadoSourceConfig(
+                name = "JSON源",
+                baseUrl = server.url("/").toString(),
+                searchUrl = "/search?q={{key}}",
+                search = LegadoSearchRule(bookList = ".book", name = ".name@text", bookUrl = "a@href"),
+                explore = LegadoExploreRule(
+                    bookList = ".rank-book||$.data.books[*]",
+                    name = "a.0@text||$.name",
+                    author = ".book-extra@text||$.author",
+                    intro = ".book-intro@text||$.about",
+                    coverUrl = "img@src||$.coverUrl",
+                    bookUrl = "a.0@href||https://s.com/book/{$.id}.html",
+                ),
+            )
+            val source = LegadoSource(sourceInfo(), config, NetworkClient(minHostIntervalMs = 0))
+            val items = source.browse(server.url("/").toString() + "rank/{{page}}", page = 1)
+            assertEquals(1, items.size)
+            val item = items.single()
+            assertEquals("龙族/映画之谜", item.title)
+            assertEquals("粉丝", item.author)
+            assertEquals("简介", item.description)
+            assertEquals("https://s.com/cover.jpg", item.cover)
+            assertEquals("https://s.com/book/102788.html", item.url)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
     fun searchSupportsPostUrlOptionsAndBodyPlaceholders() = runBlocking {
         val server = MockWebServer()
         server.start()
