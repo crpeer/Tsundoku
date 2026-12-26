@@ -1,5 +1,7 @@
 # 积读 Tsundoku
 
+[English](README.en.md) | 简体中文
+
 一个以 **Mihon** 的书库与来源管理方式为灵感、同时借鉴 [Readest](https://github.com/readest/readest) 阅读体验的 Android 多来源电子书阅读器。
 
 支持本地 EPUB / TXT / PDF，也能聚合网页源、OPDS、RSS / Atom 和阅读（Legado）书源；默认按电子书分页阅读，提供主题、排版、批注、书签、搜索与可迁移的 SAF 书籍目录。
