@@ -2,6 +2,8 @@ package app.tsundoku.reader.data.source
 
 import app.tsundoku.reader.domain.model.ChapterItem
 import app.tsundoku.reader.domain.model.SearchItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -109,7 +111,7 @@ class SourceDiagnostics(private val sources: SourceManager) {
     private suspend fun <T> timed(name: String, block: suspend () -> T): Timed<T> {
         val start = System.currentTimeMillis()
         val outcome = withTimeoutOrNull(STEP_TIMEOUT_MS) {
-            runCatching { block() }
+            withContext(Dispatchers.IO) { runCatching { block() } }
         }
         val millis = System.currentTimeMillis() - start
         if (outcome == null) {

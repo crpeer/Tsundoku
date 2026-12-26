@@ -29,6 +29,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.tsundoku.reader.data.repo.UpdatesRepository
+import app.tsundoku.reader.data.prefs.UpdatesSnapshot
 import app.tsundoku.reader.di.AppContainer
 import app.tsundoku.reader.ui.common.EmptyState
 import app.tsundoku.reader.ui.common.appViewModel
@@ -37,6 +38,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class UpdatesViewModel(private val container: AppContainer) : ViewModel() {
 
@@ -45,6 +49,7 @@ class UpdatesViewModel(private val container: AppContainer) : ViewModel() {
         val progress: String = "",
         val results: List<UpdatesRepository.UpdateResult> = emptyList(),
         val scanned: Boolean = false,
+        val lastScannedAt: Long? = null,
     ) {
         val withUpdates: Int get() = results.count { it.newChapters > 0 }
     }
@@ -52,15 +57,49 @@ class UpdatesViewModel(private val container: AppContainer) : ViewModel() {
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
+    init {
+        viewModelScope.launch {
+            val snapshot = container.updateHistory.load() ?: return@launch
+            val existingIds = runCatching {
+                container.library.libraryBooksOnce().filter { !it.isLocal }.map { it.id }.toSet()
+            }.getOrNull()
+            val results = if (existingIds == null) {
+                snapshot.results
+            } else {
+                snapshot.results.filter { it.bookId in existingIds }
+            }
+            _state.update {
+                it.copy(
+                    results = results,
+                    scanned = true,
+                    lastScannedAt = snapshot.scannedAt.takeIf { time -> time > 0 },
+                )
+            }
+        }
+    }
+
     fun scan() {
         if (_state.value.scanning) return
         viewModelScope.launch {
             _state.update { it.copy(scanning = true, progress = "", scanned = false) }
-            val results = runCatching {
+            val outcome = runCatching {
                 container.updates.scan { title -> _state.update { it.copy(progress = title) } }
-            }.getOrDefault(emptyList())
-            _state.update {
-                it.copy(scanning = false, results = results, scanned = true, progress = "")
+            }
+            val results = outcome.getOrNull()
+            if (results != null) {
+                val now = System.currentTimeMillis()
+                container.updateHistory.save(UpdatesSnapshot(results = results, scannedAt = now))
+                _state.update {
+                    it.copy(
+                        scanning = false,
+                        results = results,
+                        scanned = true,
+                        progress = "",
+                        lastScannedAt = now,
+                    )
+                }
+            } else {
+                _state.update { it.copy(scanning = false, scanned = true, progress = "") }
             }
         }
     }
@@ -109,7 +148,13 @@ fun UpdatesScreen(onOpenChapter: (bookId: Long, chapterIndex: Int) -> Unit) {
 
                 else -> {
                     Text(
-                        text = "共 ${state.results.size} 本 · ${state.withUpdates} 本有新章节",
+                        text = buildString {
+                            append("共 ${state.results.size} 本 · ${state.withUpdates} 本有新章节")
+                            state.lastScannedAt?.let { time ->
+                                append(" · 上次扫描 ")
+                                append(SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(time)))
+                            }
+                        },
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),

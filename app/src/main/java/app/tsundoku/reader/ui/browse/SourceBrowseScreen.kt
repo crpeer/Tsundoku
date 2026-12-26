@@ -62,6 +62,7 @@ import app.tsundoku.reader.domain.model.SourceType
 import app.tsundoku.reader.ui.common.CoverImage
 import app.tsundoku.reader.ui.common.appViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -70,6 +71,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 class SourceBrowseViewModel(
@@ -117,7 +119,7 @@ class SourceBrowseViewModel(
                 }
                 return@launch
             }
-            val categories = info.categories()
+            val categories = withContext(Dispatchers.Default) { info.categories() }
             val firstCategory = categories.firstOrNull()
             val shouldAutoLoad = firstCategory != null || info.info.type != SourceType.LEGADO
             _state.update {
@@ -269,6 +271,7 @@ fun SourceBrowseScreen(
     onBack: () -> Unit,
     onOpenRemote: (BookSourceInfo, SearchItem) -> Unit,
     onDiagnose: (BookSourceInfo) -> Unit = {},
+    onLogin: (BookSourceInfo) -> Unit = {},
 ) {
     val viewModel = appViewModel { SourceBrowseViewModel(it, sourceId) }
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -416,6 +419,7 @@ fun SourceBrowseScreen(
                                 TextButton(onClick = { showSearch = true }) { Text("搜索") }
                             }
                             TextButton(onClick = { state.source?.let(onDiagnose) }) { Text("诊断书源") }
+                            TextButton(onClick = { state.source?.let(onLogin) }) { Text("登录") }
                         }
                     }
                 }
@@ -454,6 +458,7 @@ fun SourceBrowseScreen(
                                 TextButton(onClick = viewModel::reload) { Text("重试") }
                             }
                             TextButton(onClick = { state.source?.let(onDiagnose) }) { Text("诊断书源") }
+                            TextButton(onClick = { state.source?.let(onLogin) }) { Text("登录") }
                         }
                     }
                 }

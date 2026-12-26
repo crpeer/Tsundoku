@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +16,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.Button
@@ -43,6 +46,7 @@ import androidx.lifecycle.viewModelScope
 import app.tsundoku.reader.di.AppContainer
 import app.tsundoku.reader.data.source.ParsedSourceFile
 import app.tsundoku.reader.data.source.SourceFileParser
+import app.tsundoku.reader.data.source.SourceIconResolver
 import app.tsundoku.reader.domain.model.BookSourceInfo
 import app.tsundoku.reader.domain.model.OpdsConfig
 import app.tsundoku.reader.domain.model.RssConfig
@@ -109,7 +113,7 @@ class AddSourceViewModel(private val container: AppContainer) : ViewModel() {
         val url: String = "",
         val searchUrl: String = "",
         val lang: String = "zh",
-        val config: String = WEB_TEMPLATE,
+        val config: String = "",
         val saving: Boolean = false,
         val importingFile: Boolean = false,
         val showManual: Boolean = false,
@@ -122,12 +126,7 @@ class AddSourceViewModel(private val container: AppContainer) : ViewModel() {
     val state: StateFlow<State> = _state.asStateFlow()
 
     fun setType(type: SourceType) {
-        _state.update { current ->
-            when (type) {
-                SourceType.WEB -> current.copy(type = type, config = WEB_TEMPLATE)
-                else -> current.copy(type = type)
-            }
-        }
+        _state.update { current -> current.copy(type = type) }
     }
 
     fun setName(value: String) = _state.update { it.copy(name = value) }
@@ -274,7 +273,14 @@ class AddSourceViewModel(private val container: AppContainer) : ViewModel() {
                         lang = current.lang.trim().ifBlank { "zh" },
                         enabled = true,
                         config = json,
-                        iconUrl = null,
+                        iconUrl = when (current.type) {
+                            SourceType.WEB -> SourceIconResolver.faviconUrl(
+                                runCatching { SourceConfigs.json.decodeFromString<WebSourceConfig>(json).baseUrl }.getOrNull(),
+                            )
+                            SourceType.OPDS -> SourceIconResolver.faviconUrl(current.url)
+                            SourceType.RSS -> SourceIconResolver.faviconUrl(current.url)
+                            else -> null
+                        },
                         addedAt = System.currentTimeMillis(),
                     ),
                 )
@@ -399,8 +405,28 @@ fun AddSourceScreen(
                         onValueChange = viewModel::setConfig,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 320.dp),
                         label = { Text("源配置 JSON") },
+                        placeholder = { Text("请粘贴或输入你自己的网页源 JSON") },
                         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     )
+                    Text(
+                        "示例（仅供参考，不会自动填入输入框）",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    SelectionContainer {
+                        Text(
+                            text = WEB_TEMPLATE,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    RoundedCornerShape(8.dp),
+                                )
+                                .padding(12.dp),
+                        )
+                    }
                 } else {
                     OutlinedTextField(
                         value = state.name,

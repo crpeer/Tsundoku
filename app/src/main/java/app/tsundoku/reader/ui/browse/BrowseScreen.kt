@@ -121,7 +121,7 @@ fun BrowseScreen(
 
             items(sources, key = { it.id }) { source ->
                 ListItem(
-                    leadingContent = { SourceAvatar(source.name, Modifier.size(42.dp)) },
+                    leadingContent = { SourceAvatar(source, Modifier.size(42.dp)) },
                     headlineContent = { Text(source.name, maxLines = 1) },
                     supportingContent = {
                         Text(

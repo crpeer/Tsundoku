@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -86,6 +87,7 @@ fun SourceManageScreen(
     onBack: () -> Unit,
     onAddSource: () -> Unit,
     onDiagnose: (BookSourceInfo) -> Unit = {},
+    onLogin: (BookSourceInfo) -> Unit = {},
 ) {
     val viewModel = appViewModel { SourceManageViewModel(it) }
     val sources by viewModel.sources.collectAsStateWithLifecycle()
@@ -126,7 +128,7 @@ fun SourceManageScreen(
         ) {
             items(sources, key = { it.id }) { source ->
                 ListItem(
-                    leadingContent = { SourceAvatar(source.name, Modifier.size(42.dp)) },
+                    leadingContent = { SourceAvatar(source, Modifier.size(42.dp)) },
                     headlineContent = { Text(source.name) },
                     supportingContent = {
                         Text(source.type.label + if (source.lang.isNotBlank()) " · ${source.lang}" else "")
@@ -138,6 +140,13 @@ fun SourceManageScreen(
                                 onCheckedChange = { viewModel.setEnabled(source, it) },
                             )
                             Row {
+                                TextButton(onClick = { onLogin(source) }) {
+                                    Icon(
+                                        Icons.Outlined.Key,
+                                        contentDescription = "登录",
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                                 TextButton(onClick = { onDiagnose(source) }) {
                                     Icon(
                                         Icons.Outlined.PlayArrow,

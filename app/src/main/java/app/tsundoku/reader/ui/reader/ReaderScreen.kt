@@ -734,7 +734,7 @@ class ReaderViewModel(
                 )
                 return@launch
             }
-            val html = runCatching { source.content(chapter.url) }
+            val html = runCatching { withContext(Dispatchers.IO) { source.content(chapter.url) } }
                 .onFailure { _message.value = "加载失败：${it.message}" }
                 .getOrNull()
             if (html.isNullOrBlank()) {
@@ -758,7 +758,9 @@ class ReaderViewModel(
         prefetchJob = viewModelScope.launch {
             delay(350)
             val source = runCatching { container.sources.sourceById(current.sourceId) }.getOrNull() ?: return@launch
-            val html = runCatching { source.content(next.url) }.getOrNull() ?: return@launch
+            val html = runCatching {
+                withContext(Dispatchers.IO) { source.content(next.url) }
+            }.getOrNull() ?: return@launch
             if (html.isNotBlank()) container.library.cacheContent(bookId, chapterIndex + 1, html)
         }
     }

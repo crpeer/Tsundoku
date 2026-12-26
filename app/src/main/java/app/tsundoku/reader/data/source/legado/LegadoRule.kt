@@ -4,18 +4,10 @@ import app.tsundoku.reader.data.source.web.RuleParser
 import org.jsoup.nodes.Element
 
 /**
- * Legado（阅读 3.0）书源规则的最小可用子集。
+ * Legado（阅读 3.0）规则翻译。
  *
- * 支持：
- *  - 选择器：`class.xxx` / `id.xxx` / `tag.xxx` / 原生 CSS
- *  - 链式下钻：`class.list@tag.a@href`，带索引的 `tr.0` / `a.1` / `td.-1`
- *  - 选择器：`@XPath:` / 以 `/` 开头的 XPath、`@CSS:` 前缀
- *  - 取值：`@text` / `@ownText` / `@html` / `@all` / `@href` / `@src`，
- *    也兼容直接写 `href` / `ownText` 等取值
- *  - 兜底：`||`（列表与取值均逐个尝试，取第一个非空）
- *  - 后处理：`##正则`（删除匹配）与 `##正则##替换`
- *
- * 不支持（遇到时返回 null，由上层提示用户换源）：`@js:`、`@get:` 变量、`&&` 合并、`%%`。
+ * 支持 CSS / class. / id. / tag. 选择器、索引、多 class、XPath、`||` 回退、
+ * `##` 正则后处理、基础 JSONPath，以及受限 Rhino JavaScript 规则（`@js:` / `<js>`）。
  */
 object LegadoRule {
 
@@ -25,22 +17,45 @@ object LegadoRule {
     )
 
     private val indexedTag = Regex("^([A-Za-z][A-Za-z0-9]*)\\.(-?\\d+)$")
+    private val prefixedIndexed = Regex("""^(class|id|tag)\.(.+?)\.(-?\d+)$""")
+    private val attributeName = Regex("""^[A-Za-z_][A-Za-z0-9_:.-]*$""")
+
+    private val urlAttributes = setOf(
+        "href", "src", "content", "poster", "data-src", "data-original", "data-url", "action",
+    )
+    private val urlAttributeRegex = Regex(
+        """/@(?:href|src|content|poster|data-src|data-original|data-url)$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val xpathAttributePattern = Regex("""^(.*)/@([A-Za-z_][\w:.-]*)\s*$""")
+    private val xpathTextSuffix = Regex("""/text\(\)\s*$""")
+    private val jsBlock = Regex("""<js>(.*?)</js>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val leadingJs = Regex("""^\s*<js>(.*?)</js>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 
     /** 列表规则（bookList / chapterList），返回命中的元素。 */
-    fun elements(root: Element, rule: String): List<Element> {
-        for (candidate in splitPost(rule).base.split("||")) {
+    fun elements(
+        root: Element,
+        rule: String,
+        js: LegadoJs? = null,
+        variables: Map<String, String?> = emptyMap(),
+    ): List<Element> {
+        val vars = withBaseVariables(variables, root.baseUri())
+        val transformed = transformLeadingJs(root, rule, js, vars)
+        val workingRoot = transformed?.first ?: root
+        val workingRule = transformed?.second ?: rule
+        val parts = splitPost(workingRule)
+        for (candidate in splitCandidates(parts.base)) {
             val trimmed = candidate.trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("@js:") || containsScript(trimmed)) continue
-            // Legado 的列表规则以 `-` 开头表示倒序，以 `+` 开头表示正序。
+            if (trimmed.isEmpty()) continue
             val rawFirst = stripCssPrefix(trimmed)
             val reverse = rawFirst.startsWith("-")
             val first = rawFirst.trimStart('-', '+').trim()
-            if (first.isEmpty()) continue
+            if (first.isEmpty() || containsJs(first)) continue
             val nodes = if (isXPath(first)) {
-                runCatching { root.selectXpath(xpathExpression(first)).toList() }.getOrDefault(emptyList())
+                runCatching { workingRoot.selectXpath(xpathExpression(first)).toList() }.getOrDefault(emptyList())
             } else {
                 val parts = first.split("@")
-                var current = selectToken(root, parts.first())
+                var current = selectToken(workingRoot, parts.first())
                 for (index in 1 until parts.size) {
                     val token = parts[index].trim()
                     if (token.isEmpty()) continue
@@ -54,18 +69,27 @@ object LegadoRule {
         return emptyList()
     }
 
-    /** 元素规则（详情/目录/正文），返回最后一个命中元素。 */
-    fun node(root: Element, rule: String): Element? {
-        for (candidate in splitPost(rule).base.split("||")) {
+    /** 元素规则（详情/目录/正文），返回命中的元素。 */
+    fun node(
+        root: Element,
+        rule: String,
+        js: LegadoJs? = null,
+        variables: Map<String, String?> = emptyMap(),
+    ): Element? {
+        val vars = withBaseVariables(variables, root.baseUri())
+        val transformed = transformLeadingJs(root, rule, js, vars)
+        val workingRoot = transformed?.first ?: root
+        val workingRule = transformed?.second ?: rule
+        for (candidate in splitCandidates(splitPost(workingRule).base)) {
             val trimmed = candidate.trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("@js:") || containsScript(trimmed)) continue
+            if (trimmed.isEmpty() || containsJs(trimmed)) continue
             val first = stripCssPrefix(trimmed).trimStart('-', '+').trim()
             if (first.isEmpty()) continue
             val hit = if (isXPath(first)) {
-                runCatching { root.selectXpath(xpathExpression(first)).firstOrNull() }.getOrNull()
+                runCatching { workingRoot.selectXpath(xpathExpression(first)).firstOrNull() }.getOrNull()
             } else {
                 val parts = first.split("@")
-                var nodes = selectToken(root, parts.first())
+                var nodes = selectToken(workingRoot, parts.first())
                 for (index in 1 until parts.size) {
                     val token = parts[index].trim()
                     if (token.isEmpty() || isGetter(token)) continue
@@ -78,27 +102,184 @@ object LegadoRule {
         return null
     }
 
-    /** 取值规则，返回字符串结果（先做 `##` 后处理，再补全 URL）。 */
-    fun value(root: Element, rule: String, baseUrl: String?): String? {
+    /** 取值规则，返回字符串结果；支持 JS 转换、`##` 后处理与 URL 补全。 */
+    fun value(
+        root: Element,
+        rule: String,
+        baseUrl: String?,
+        js: LegadoJs? = null,
+        variables: Map<String, String?> = emptyMap(),
+    ): String? {
         if (rule.isBlank()) return null
-        val (baseRule, pattern, replacement) = splitPost(rule)
-        for (candidate in baseRule.split("||")) {
+        val vars = withBaseVariables(variables, baseUrl ?: root.baseUri())
+        if (!containsJs(rule)) return valueNoJs(root, rule, baseUrl, js, vars)
+
+        for (candidate in splitCandidates(rule)) {
             val trimmed = candidate.trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("@js:") || containsScript(trimmed)) continue
-            val body = stripCssPrefix(trimmed)
-            val extracted = when {
-                isXPath(body) -> xpathValue(root, xpathExpression(body))?.let { value ->
-                    value to urlAttributeRegex.containsMatchIn(body)
-                }
-                isGetter(body) -> read(root, body)
-                else -> rawValue(root, body)
-            } ?: continue
-            val withPost = if (pattern.isEmpty()) extracted.first else applyRegex(extracted.first, pattern, replacement)
+            if (trimmed.isEmpty()) continue
+            val jsIndex = jsMarkerIndex(trimmed)
+            if (jsIndex < 0) {
+                val result = valueNoJs(root, trimmed, baseUrl, js, vars)
+                if (!result.isNullOrBlank()) return result
+                continue
+            }
+            val engine = js ?: continue
+            val prefix = trimmed.substring(0, jsIndex).trim()
+            val scriptPart = trimmed.substring(jsIndex).trim()
+            val initial = if (prefix.isEmpty()) "" else extractRaw(root, prefix, baseUrl, engine, vars)?.first.orEmpty()
+            val evaluated = evaluateJsPart(scriptPart, initial, engine, vars, baseUrl)
+            val out = evaluated?.trim()
+            if (!out.isNullOrEmpty()) return out
+        }
+        return null
+    }
+
+    private fun valueNoJs(
+        root: Element,
+        rule: String,
+        baseUrl: String?,
+        js: LegadoJs?,
+        variables: Map<String, String?>,
+    ): String? {
+        val parts = splitPost(rule)
+        for (candidate in splitCandidates(parts.base)) {
+            val trimmed = candidate.trim()
+            if (trimmed.isEmpty() || containsJs(trimmed)) continue
+            val extracted = extractRaw(root, trimmed, baseUrl, js, variables) ?: continue
+            val withPost = if (parts.pattern.isEmpty()) {
+                extracted.first
+            } else {
+                applyRegex(extracted.first, parts.pattern, parts.replacement)
+            }
             val out = withPost.trim()
             if (out.isEmpty()) continue
             return if (extracted.second) RuleParser.resolveUrl(out, baseUrl) else out
         }
         return null
+    }
+
+    /** 返回 (原值, 是否 URL 属性)。 */
+    private fun extractRaw(
+        root: Element,
+        candidate: String,
+        baseUrl: String?,
+        js: LegadoJs?,
+        variables: Map<String, String?>,
+    ): Pair<String, Boolean>? {
+        val body = stripCssPrefix(candidate.trim())
+        if (body.isEmpty() || body.startsWith("@js:", ignoreCase = true) || containsJs(body)) return null
+        if (body.startsWith("@get:", ignoreCase = true)) {
+            val key = body.substring(5).trim().removeSurrounding("{", "}")
+            return js?.getVariable(key)?.let { it to false }
+        }
+        return when {
+            isXPath(body) -> xpathValue(root, xpathExpression(body))?.let { value ->
+                value to urlAttributeRegex.containsMatchIn(body)
+            }
+            isGetter(body) -> read(root, body)
+            else -> rawValue(root, body)
+        }
+    }
+
+    private fun transformLeadingJs(
+        root: Element,
+        rule: String,
+        js: LegadoJs?,
+        variables: Map<String, String?>,
+    ): Pair<Element, String>? {
+        var rest = rule.trimStart()
+        val scripts = mutableListOf<String>()
+        while (true) {
+            val match = leadingJs.find(rest) ?: break
+            scripts += match.groupValues[1]
+            rest = rest.substring(match.range.last + 1).trimStart()
+        }
+        if (scripts.isEmpty() || js == null) return null
+        var html = root.outerHtml()
+        for (script in scripts) {
+            val next = js.evaluate(script, variables + mapOf("result" to html))
+            if (next != null) html = next
+        }
+        return RuleParser.parse(html, root.baseUri()) to rest
+    }
+
+    private fun evaluateJsPart(
+        part: String,
+        initial: String,
+        js: LegadoJs,
+        variables: Map<String, String?>,
+        baseUrl: String?,
+    ): String? {
+        val trimmed = part.trim()
+        val vars = variables + mapOf(
+            "result" to initial,
+            "baseUrl" to baseUrl.orEmpty(),
+            "src" to baseUrl.orEmpty(),
+        )
+        if (trimmed.startsWith("@js:", ignoreCase = true)) {
+            return js.evaluate(trimmed.substring(4).trim(), vars)
+        }
+        val blocks = jsBlock.findAll(trimmed).toList()
+        if (blocks.isEmpty()) return null
+        var current = initial
+        for (block in blocks) {
+            val next = js.evaluate(block.groupValues[1], vars + ("result" to current))
+            if (next != null) current = next
+        }
+        return current
+    }
+
+    private fun containsJs(rule: String): Boolean = jsMarkerIndex(rule) >= 0
+
+    private fun jsMarkerIndex(rule: String): Int {
+        val block = rule.indexOf("<js", ignoreCase = true)
+        val inline = rule.indexOf("@js:", ignoreCase = true)
+        return when {
+            block < 0 -> inline
+            inline < 0 -> block
+            else -> minOf(block, inline)
+        }
+    }
+
+    /** 只在 JS 块之外的 `||` 处切分候选。 */
+    private fun splitCandidates(rule: String): List<String> {
+        val result = mutableListOf<String>()
+        val current = StringBuilder()
+        var index = 0
+        var inJsBlock = false
+        var jsTail = false
+        while (index < rule.length) {
+            if (!inJsBlock && !jsTail && rule.regionMatches(index, "<js", 0, 3, ignoreCase = true)) {
+                inJsBlock = true
+            }
+            if (inJsBlock && rule.regionMatches(index, "</js>", 0, 5, ignoreCase = true)) {
+                current.append(rule, index, index + 5)
+                index += 5
+                inJsBlock = false
+                continue
+            }
+            if (!inJsBlock && !jsTail && rule.regionMatches(index, "@js:", 0, 4, ignoreCase = true)) {
+                jsTail = true
+            }
+            if (!inJsBlock && !jsTail && rule.startsWith("||", index)) {
+                result += current.toString()
+                current.clear()
+                index += 2
+                continue
+            }
+            current.append(rule[index])
+            index++
+        }
+        result += current.toString()
+        return result
+    }
+
+    private fun withBaseVariables(
+        variables: Map<String, String?>,
+        baseUrl: String?,
+    ): Map<String, String?> {
+        if (baseUrl.isNullOrBlank()) return variables
+        return variables + mapOf("baseUrl" to baseUrl, "src" to baseUrl)
     }
 
     private data class RuleParts(val base: String, val pattern: String, val replacement: String)
@@ -133,14 +314,6 @@ object LegadoRule {
         return runCatching { root.selectXpath(nodeExpr).firstOrNull()?.text()?.trim() }.getOrNull()
     }
 
-    private val urlAttributeRegex = Regex(
-        """/@(?:href|src|content|poster|data-src|data-original|data-url)$""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val xpathAttributePattern = Regex("""^(.*)/@([A-Za-z_][\w:.-]*)\s*$""")
-    private val xpathTextSuffix = Regex("""/text\(\)\s*$""")
-
-    /** 返回 (原值, 是否 URL 属性)。 */
     private fun rawValue(root: Element, spec: String): Pair<String, Boolean>? {
         if (spec.isEmpty()) return null
         val parts = spec.split("@")
@@ -194,7 +367,6 @@ object LegadoRule {
         return runCatching { element.select(text) }.getOrDefault(emptyList())
     }
 
-    /** Legado 的 `class.list bg rank` 表示同时具备多个 class。 */
     private fun classSelector(raw: String): String =
         raw.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString("") { name ->
             "." + name.trimStart('.')
@@ -207,7 +379,6 @@ object LegadoRule {
 
     private fun isGetter(token: String): Boolean = token.lowercase() in getters
 
-    /** 取值尾部允许任意属性名，例如 `@data-url`、`@aria-label`。 */
     private fun isBareAttribute(token: String): Boolean {
         val text = token.trim()
         if (text == "children") return false
@@ -216,13 +387,6 @@ object LegadoRule {
         if (text.startsWith("@CSS:", ignoreCase = true) || text.startsWith("@XPath:", ignoreCase = true)) return false
         return attributeName.matches(text)
     }
-
-    private val prefixedIndexed = Regex("""^(class|id|tag)\.(.+?)\.(-?\d+)$""")
-    private val attributeName = Regex("""^[A-Za-z_][A-Za-z0-9_:.-]*$""")
-
-    private val urlAttributes = setOf(
-        "href", "src", "content", "poster", "data-src", "data-original", "data-url", "action",
-    )
 
     private fun read(element: Element, getter: String): Pair<String, Boolean> {
         val name = getter.lowercase()
@@ -258,10 +422,5 @@ object LegadoRule {
     private fun applyRegex(raw: String, pattern: String, replacement: String): String {
         if (pattern.isEmpty()) return raw
         return runCatching { Regex(pattern).replace(raw, replacement) }.getOrDefault(raw)
-    }
-
-    private fun containsScript(raw: String): Boolean {
-        val lower = raw.lowercase()
-        return lower.contains("@js:") || lower.contains("<js") || lower.contains("</js>")
     }
 }

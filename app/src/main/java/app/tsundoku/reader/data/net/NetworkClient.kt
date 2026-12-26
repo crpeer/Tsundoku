@@ -36,9 +36,10 @@ import kotlin.coroutines.resumeWithException
  */
 class NetworkClient(
     private val minHostIntervalMs: Long = 150L,
+    cookieJar: CookieJar = MemoryCookieJar(),
 ) {
 
-    private val cookieJar = MemoryCookieJar()
+    private val cookieJar: CookieJar = cookieJar
     private val hostGates = ConcurrentHashMap<String, HostGate>()
 
     private val client = OkHttpClient.Builder()
@@ -64,6 +65,59 @@ class NetworkClient(
         charset: String? = null,
         retries: Int = DEFAULT_RETRIES,
     ): String = withRetry(retries) {
+        val request = buildRequest(url, method, headers, body)
+        rateLimit(url)
+        awaitText(request, charset)
+    }
+
+    /** 供 Rhino `java.ajax` 使用的阻塞请求；只能在后台线程调用。 */
+    fun requestBlocking(
+        url: String,
+        method: String = "GET",
+        headers: Map<String, String> = emptyMap(),
+        body: String? = null,
+        charset: String? = null,
+    ): String {
+        val request = buildRequest(url, method, headers, body)
+        val call = client.newCall(request)
+        call.timeout().timeout(8, TimeUnit.SECONDS)
+        call.execute().use { response ->
+            if (!response.isSuccessful) throw HttpStatusException(response.code, url)
+            val responseBody = response.body ?: return ""
+            val declaredLength = responseBody.contentLength()
+            if (declaredLength > MAX_TEXT_BYTES) {
+                throw IOException("响应过大：$declaredLength 字节（上限 $MAX_TEXT_BYTES）")
+            }
+            val bytes = responseBody.byteStream().use { input -> readLimited(input, MAX_TEXT_BYTES, url) }
+            return decode(bytes, responseBody.contentType(), charset)
+        }
+    }
+
+    fun importCookies(url: String, cookieHeader: String) {
+        val httpUrl = url.toHttpUrlOrNull() ?: return
+        (cookieJar as? AppCookieJar)?.importCookieHeader(httpUrl, cookieHeader)
+    }
+
+    fun cookiesFor(url: String): List<Cookie> {
+        val httpUrl = url.toHttpUrlOrNull() ?: return emptyList()
+        return cookieJar.loadForRequest(httpUrl)
+    }
+
+    fun cookieHeader(url: String): String {
+        val httpUrl = url.toHttpUrlOrNull() ?: return ""
+        return cookieJar.loadForRequest(httpUrl).joinToString("; ") { "${it.name}=${it.value}" }
+    }
+
+    fun clearCookies() {
+        (cookieJar as? AppCookieJar)?.clearAll()
+    }
+
+    private fun buildRequest(
+        url: String,
+        method: String,
+        headers: Map<String, String>,
+        body: String?,
+    ): Request {
         val requestBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", USER_AGENT)
@@ -80,8 +134,7 @@ class NetworkClient(
                 ?: "application/x-www-form-urlencoded; charset=UTF-8".toMediaTypeOrNull()
             requestBuilder.post((body ?: "").toRequestBody(contentType))
         }
-        rateLimit(url)
-        awaitText(requestBuilder.build(), charset)
+        return requestBuilder.build()
     }
 
     suspend fun download(
@@ -260,7 +313,7 @@ class NetworkClient(
         var lastRequestNanos: Long = 0L
     }
 
-    private class MemoryCookieJar : CookieJar {
+    private class MemoryCookieJar : AppCookieJar {
         private val cookies = CopyOnWriteArrayList<Cookie>()
 
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
@@ -278,6 +331,27 @@ class NetworkClient(
             val now = System.currentTimeMillis()
             cookies.removeAll { it.expiresAt < now }
             return cookies.filter { it.matches(url) }
+        }
+
+        override fun importCookieHeader(url: HttpUrl, header: String) {
+            for (part in header.split(';')) {
+                val pair = part.trim()
+                val separator = pair.indexOf('=')
+                if (separator <= 0) continue
+                val name = pair.substring(0, separator).trim()
+                val value = pair.substring(separator + 1).trim()
+                val cookie = runCatching {
+                    Cookie.Builder().name(name).value(value).domain(url.host).path("/").build()
+                }.getOrNull() ?: continue
+                cookies.removeAll { it.name == cookie.name && it.domain == cookie.domain && it.path == cookie.path }
+                cookies += cookie
+            }
+        }
+
+        override fun cookiesFor(url: HttpUrl): List<Cookie> = loadForRequest(url)
+
+        override fun clearAll() {
+            cookies.clear()
         }
     }
 

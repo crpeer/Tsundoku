@@ -2,6 +2,7 @@ package app.tsundoku.reader.data.source.legado
 
 import app.tsundoku.reader.data.local.SourceDao
 import app.tsundoku.reader.data.local.SourceEntity
+import app.tsundoku.reader.data.source.SourceIconResolver
 import app.tsundoku.reader.domain.model.LegadoSourceCandidate
 import app.tsundoku.reader.domain.model.SourceConfigs
 import kotlinx.serialization.json.JsonArray
@@ -49,7 +50,7 @@ class LegadoImporter(private val sourceDao: SourceDao) {
                     lang = "zh",
                     enabled = true,
                     config = candidate.configJson,
-                    iconUrl = null,
+                    iconUrl = SourceIconResolver.faviconUrl(candidate.baseUrl),
                     addedAt = System.currentTimeMillis(),
                 ),
             )

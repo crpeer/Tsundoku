@@ -42,8 +42,8 @@ android {
         applicationId = "app.tsundoku.reader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.3.0-dev.3"
+        versionCode = 6
+        versionName = "0.3.0-dev.4"
     }
 
     signingConfigs {
@@ -136,6 +136,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.datastore.preferences)
+    implementation(libs.rhino)
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")

@@ -10,7 +10,9 @@ import app.tsundoku.reader.data.local.AppDatabase
 import app.tsundoku.reader.data.local.DatabaseBackups
 import app.tsundoku.reader.data.local.DatabaseMigrations
 import app.tsundoku.reader.data.net.NetworkClient
+import app.tsundoku.reader.data.net.PersistentCookieJar
 import app.tsundoku.reader.data.prefs.SettingsRepository
+import app.tsundoku.reader.data.prefs.UpdatesHistoryStore
 import app.tsundoku.reader.data.repo.AnnotationRepository
 import app.tsundoku.reader.data.repo.LibraryRepository
 import app.tsundoku.reader.data.repo.SourceSwitchRepository
@@ -18,6 +20,7 @@ import app.tsundoku.reader.data.repo.UpdatesRepository
 import app.tsundoku.reader.data.source.SourceManager
 import app.tsundoku.reader.data.source.SourceDiagnostics
 import app.tsundoku.reader.data.source.legado.LegadoImporter
+import app.tsundoku.reader.data.source.legado.RhinoLegadoJs
 import app.tsundoku.reader.data.storage.BookStorage
 import app.tsundoku.reader.data.storage.MetadataSyncer
 import app.tsundoku.reader.data.storage.StorageMigrator
@@ -64,7 +67,7 @@ class AppContainer(private val app: Application) {
         }.getOrDefault(0)
     }
 
-    val network = NetworkClient()
+    val network = NetworkClient(cookieJar = PersistentCookieJar(app))
 
     /** 应用级作用域：ViewModel 被销毁后仍能完成最后一次落盘。 */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -81,8 +84,9 @@ class AppContainer(private val app: Application) {
         bookmarkDao = database.bookmarkDao(),
         transaction = { block -> database.withTransaction { block() } },
     )
-    val sources = SourceManager(database.sourceDao(), network)
+    val sources = SourceManager(database.sourceDao(), network) { RhinoLegadoJs(network) }
     val settings = SettingsRepository(app)
+    val updateHistory = UpdatesHistoryStore(app)
     val storage = BookStorage(app)
     val storageHealth = StorageHealthChecker(storage, library)
     val annotations = AnnotationRepository(database.annotationDao(), database.bookmarkDao())

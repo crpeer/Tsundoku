@@ -19,6 +19,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import app.tsundoku.reader.data.source.SourceIconResolver
+import app.tsundoku.reader.domain.model.BookSourceInfo
 import java.io.File
 
 /** 封面：本地文件 / 网络地址 / 兜底字符封面。 */
@@ -104,9 +110,17 @@ private fun PlaceholderCover(title: String) {
     }
 }
 
-/** 来源图标：取名称首字。 */
+/** 来源图标：优先加载站点图标，加载失败时回退到名称首字。 */
 @Composable
-fun SourceAvatar(name: String, modifier: Modifier = Modifier) {
+fun SourceAvatar(source: BookSourceInfo, modifier: Modifier = Modifier) {
+    val iconUrl = remember(source.id, source.iconUrl, source.config, source.type) {
+        SourceIconResolver.resolve(source)
+    }
+    SourceAvatar(name = source.name, modifier = modifier, iconUrl = iconUrl)
+}
+
+@Composable
+fun SourceAvatar(name: String, modifier: Modifier = Modifier, iconUrl: String? = null) {
     val palette = listOf(
         Color(0xFF7A5442),
         Color(0xFF4F6B4A),
@@ -115,6 +129,8 @@ fun SourceAvatar(name: String, modifier: Modifier = Modifier) {
         Color(0xFF6B6144),
     )
     val color = palette[(name.hashCode() and 0x7FFFFFFF) % palette.size]
+    var loaded by remember(iconUrl) { mutableStateOf(false) }
+    var failed by remember(iconUrl) { mutableStateOf(false) }
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
@@ -126,6 +142,35 @@ fun SourceAvatar(name: String, modifier: Modifier = Modifier) {
             color = color,
             fontWeight = FontWeight.SemiBold,
         )
+        if (!iconUrl.isNullOrBlank() && !failed) {
+            if (loaded) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(3.dp)
+                        .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(9.dp)),
+                )
+            }
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(iconUrl)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = "$name 图标",
+                contentScale = ContentScale.Fit,
+                onSuccess = { loaded = true },
+                onError = { failed = true },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (loaded) {
+                            Modifier.padding(6.dp)
+                        } else {
+                            Modifier
+                        },
+                    ),
+            )
+        }
     }
 }
 

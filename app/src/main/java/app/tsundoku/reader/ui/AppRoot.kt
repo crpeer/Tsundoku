@@ -40,6 +40,7 @@ import app.tsundoku.reader.ui.more.ImportLegadoScreen
 import app.tsundoku.reader.ui.more.MoreScreen
 import app.tsundoku.reader.ui.more.SourceDiagnoseScreen
 import app.tsundoku.reader.ui.more.SourceManageScreen
+import app.tsundoku.reader.ui.more.SourceLoginScreen
 import app.tsundoku.reader.ui.reader.ReaderScreen
 import app.tsundoku.reader.ui.search.GlobalSearchScreen
 import app.tsundoku.reader.ui.updates.UpdatesScreen
@@ -56,6 +57,7 @@ object Routes {
     const val GLOBAL_SEARCH = "global_search?q={q}"
     const val SOURCE_MANAGE = "source_manage"
     const val SOURCE_DIAGNOSE = "source_diagnose/{sourceId}?name={name}"
+    const val SOURCE_LOGIN = "source_login/{sourceId}"
     const val ADD_SOURCE = "add_source"
     const val IMPORT_LEGADO = "import_legado"
     const val REMOTE = "remote?sourceId={sourceId}&url={url}&title={title}&cover={cover}&author={author}"
@@ -69,6 +71,8 @@ object Routes {
 
     fun diagnose(sourceId: Long, name: String) =
         "source_diagnose/$sourceId?name=${Uri.encode(name)}"
+
+    fun sourceLogin(sourceId: Long) = "source_login/$sourceId"
 
     fun remote(sourceId: Long, url: String, title: String, cover: String?, author: String?) =
         "remote?sourceId=$sourceId" +
@@ -283,6 +287,9 @@ fun AppRoot(
                     onDiagnose = { source ->
                         navController.navigate(Routes.diagnose(source.id, source.name))
                     },
+                    onLogin = { source ->
+                        navController.navigate(Routes.sourceLogin(source.id))
+                    },
                 )
             }
 
@@ -316,6 +323,19 @@ fun AppRoot(
                     onDiagnose = { source ->
                         navController.navigate(Routes.diagnose(source.id, source.name))
                     },
+                    onLogin = { source ->
+                        navController.navigate(Routes.sourceLogin(source.id))
+                    },
+                )
+            }
+
+            composable(
+                route = Routes.SOURCE_LOGIN,
+                arguments = listOf(navArgument("sourceId") { type = NavType.LongType }),
+            ) { entry ->
+                SourceLoginScreen(
+                    sourceId = entry.arguments?.getLong("sourceId") ?: -1L,
+                    onBack = { navController.popBackStack() },
                 )
             }
 

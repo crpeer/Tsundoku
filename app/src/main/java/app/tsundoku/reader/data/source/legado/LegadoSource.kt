@@ -29,6 +29,7 @@ class LegadoSource(
     override val info: BookSourceInfo,
     private val config: LegadoSourceConfig,
     private val network: NetworkClient,
+    private val js: LegadoJs = LegadoJs.Noop,
 ) : BookSource {
 
     private val headers: Map<String, String> by lazy { parseHeader(config.header) }
@@ -36,17 +37,19 @@ class LegadoSource(
     override val supportsSearch: Boolean
         get() = config.searchUrl.isNotBlank() &&
             hasUsableRule(config.search.bookList) &&
-            !containsScript(config.searchUrl)
+            (!containsScript(config.searchUrl) || hasJs)
+
+    private val hasJs: Boolean get() = js !== LegadoJs.Noop
 
     /** Legado 的 bookSourceUrl 允许带 `#标签` / `##标签` 后缀，这里只取真正的站点地址。 */
     private val origin: String = config.baseUrl.substringBefore("##").substringBefore('#').trim().trimEnd('/')
 
     override suspend fun search(query: String, page: Int): List<SearchItem> {
         val rule = config.search
-        if (config.searchUrl.isBlank() || rule.bookList.isBlank()) {
+        if (config.searchUrl.isBlank() || !hasUsableRule(rule.bookList)) {
             throw SourceException("该书源未提供搜索规则")
         }
-        if (containsScript(config.searchUrl) || !hasUsableRule(rule.bookList)) {
+        if (containsScript(config.searchUrl) && !hasJs) {
             throw SourceException("该书源的搜索规则使用了 JS，当前版本暂不支持")
         }
         if (query.isBlank()) return emptyList()
@@ -77,6 +80,8 @@ class LegadoSource(
             coverRule = rule.coverUrl,
             authorRule = rule.author,
             introRule = rule.intro,
+            query = query,
+            page = page,
         )
         if (items.isEmpty()) throw SourceException("没有解析到搜索结果（规则可能与当前网页不匹配）")
         return items
@@ -84,7 +89,7 @@ class LegadoSource(
 
     override suspend fun browse(url: String?, page: Int): List<SearchItem> {
         val target = url?.takeIf { it.isNotBlank() } ?: return emptyList()
-        if (containsScript(target)) throw SourceException("该书源的发现地址使用了 JS，当前版本暂不支持")
+        if (containsScript(target) && !hasJs) throw SourceException("该书源的发现地址使用了 JS，当前版本暂不支持")
         if (page > 1 && !hasPagePlaceholder(target)) return emptyList()
         val (html, fetchUrl) = fetchHtml(target, page = page)
 
@@ -154,6 +159,7 @@ class LegadoSource(
                 coverRule = attempt.coverRule,
                 authorRule = attempt.authorRule,
                 introRule = attempt.introRule,
+                page = page,
             )
             if (items.isNotEmpty()) return items
         }
@@ -181,22 +187,34 @@ class LegadoSource(
         coverRule: String,
         authorRule: String,
         introRule: String,
-    ): List<SearchItem> = LegadoRule.elements(doc, listRule).mapNotNull { element ->
-        val title = textOfOr(element, nameRule, base)
-        val link = linkOf(element, bookUrlRule, base)
-        if (title.isEmpty() || link.isEmpty()) return@mapNotNull null
-        SearchItem(
-            title = title,
-            url = link,
-            cover = resolveOptionalUrl(LegadoRule.value(element, coverRule, base), base),
-            author = LegadoRule.value(element, authorRule, base)?.trim()?.takeIf { it.isNotEmpty() },
-            description = LegadoRule.value(element, introRule, base)?.trim()?.takeIf { it.isNotEmpty() },
-        )
-    }.distinctBy { it.url }
+        query: String? = null,
+        page: Int? = null,
+    ): List<SearchItem> {
+        val vars = jsVars(base, key = query, page = page)
+        return LegadoRule.elements(doc, listRule, js, vars).mapNotNull { element ->
+            val title = textOfOr(element, nameRule, base, vars)
+            val link = linkOf(element, bookUrlRule, base, vars)
+            if (title.isEmpty() || link.isEmpty()) return@mapNotNull null
+            SearchItem(
+                title = title,
+                url = link,
+                cover = resolveOptionalUrl(LegadoRule.value(element, coverRule, base, js, vars), base),
+                author = LegadoRule.value(element, authorRule, base, js, vars)
+                    ?.trim()?.takeIf { it.isNotEmpty() },
+                description = LegadoRule.value(element, introRule, base, js, vars)
+                    ?.trim()?.takeIf { it.isNotEmpty() },
+            )
+        }.distinctBy { it.url }
+    }
 
-    private fun linkOf(element: Element, rule: String, base: String): String {
-        if (rule.isNotBlank() && !containsScript(rule)) {
-            LegadoRule.value(element, rule, base)?.trim()?.takeIf { it.isNotEmpty() }?.let { value ->
+    private fun linkOf(
+        element: Element,
+        rule: String,
+        base: String,
+        variables: Map<String, String?> = jsVars(base),
+    ): String {
+        if (rule.isNotBlank() && hasUsableRule(rule)) {
+            LegadoRule.value(element, rule, base, js, variables)?.trim()?.takeIf { it.isNotEmpty() }?.let { value ->
                 return RuleParser.resolveUrl(fill(value), base)
             }
         }
@@ -212,11 +230,25 @@ class LegadoSource(
     private fun resolveOptionalUrl(raw: String?, base: String): String? =
         raw?.let(::fill)?.trim()?.takeIf { it.isNotEmpty() }?.let { RuleParser.resolveUrl(it, base) }
 
-    override fun categories(): List<BrowseCategory> = LegadoExplore.parse(config.exploreUrl)
+    override fun categories(): List<BrowseCategory> {
+        val raw = config.exploreUrl
+        val resolved = if (raw.isBlank()) {
+            raw
+        } else {
+            evaluateJsTemplate(raw, emptyMap(), origin) ?: raw
+        }
+        return LegadoExplore.parse(resolved)
+    }
 
-    private fun textOfOr(element: Element, rule: String, base: String): String {
+    private fun textOfOr(
+        element: Element,
+        rule: String,
+        base: String,
+        variables: Map<String, String?> = jsVars(base),
+    ): String {
         if (rule.isNotBlank() && hasUsableRule(rule)) {
-            LegadoRule.value(element, rule, base).orEmpty().trim().takeIf { it.isNotEmpty() }?.let { return it }
+            LegadoRule.value(element, rule, base, js, variables).orEmpty().trim()
+                .takeIf { it.isNotEmpty() }?.let { return it }
         }
         return element.select("a").firstOrNull { it.text().isNotBlank() }?.text()?.trim()
             ?.takeIf { it.isNotEmpty() }
@@ -227,11 +259,12 @@ class LegadoSource(
         val (html, fetchUrl) = fetchHtml(url)
         val doc = RuleParser.parse(html, fetchUrl)
         val base = doc.baseUri().ifBlank { fetchUrl }
+        val vars = jsVars(base)
         val rule = config.bookInfo
         val ruledTitle = if (rule.name.isBlank() || !hasUsableRule(rule.name)) {
             ""
         } else {
-            LegadoRule.value(doc, rule.name, base).orEmpty().trim()
+            LegadoRule.value(doc, rule.name, base, js, vars).orEmpty().trim()
         }
         val title = ruledTitle
             .ifBlank {
@@ -243,14 +276,14 @@ class LegadoSource(
             }
             .ifBlank { doc.selectFirst("h1")?.text()?.trim().orEmpty() }
             .ifBlank { doc.title().trim() }
-        val author = LegadoRule.value(doc, rule.author, base)?.trim()?.takeIf { it.isNotEmpty() }
+        val author = LegadoRule.value(doc, rule.author, base, js, vars)?.trim()?.takeIf { it.isNotEmpty() }
             ?: metaContent(doc, "meta[property=og:novel:author]", "meta[name=author]")
         val cover = resolveOptionalUrl(
-            LegadoRule.value(doc, rule.coverUrl, base)
+            LegadoRule.value(doc, rule.coverUrl, base, js, vars)
                 ?: metaContent(doc, "meta[property=og:image]", "meta[name=og:image]"),
             base,
         )
-        val description = LegadoRule.value(doc, rule.intro, base)?.trim()?.takeIf { it.isNotEmpty() }
+        val description = LegadoRule.value(doc, rule.intro, base, js, vars)?.trim()?.takeIf { it.isNotEmpty() }
             ?: metaContent(
                 doc,
                 "meta[property=og:description]",
@@ -277,9 +310,11 @@ class LegadoSource(
         var pageUrl = bookUrl
         val first = fetchHtml(pageUrl)
         var doc = RuleParser.parse(first.first, first.second)
-        val tocUrl = LegadoRule.value(doc, config.bookInfo.tocUrl, doc.baseUri().ifBlank { pageUrl })?.trim()
+        val firstBase = doc.baseUri().ifBlank { pageUrl }
+        val firstVars = jsVars(firstBase)
+        val tocUrl = LegadoRule.value(doc, config.bookInfo.tocUrl, firstBase, js, firstVars)?.trim()
         if (!tocUrl.isNullOrBlank()) {
-            val target = RuleParser.resolveUrl(fill(tocUrl), doc.baseUri().ifBlank { pageUrl })
+            val target = RuleParser.resolveUrl(fill(tocUrl), firstBase)
             if (target != pageUrl) {
                 pageUrl = target
                 val tocPage = fetchHtml(pageUrl)
@@ -294,15 +329,16 @@ class LegadoSource(
         var pages = 0
         while (pages < MAX_TOC_PAGES) {
             pages++
-            LegadoRule.elements(currentDoc, listRule).forEach { element ->
-                val title = textOfOr(element, rule.chapterName, currentBase)
-                val link = linkOf(element, rule.chapterUrl, currentBase)
+            val vars = jsVars(currentBase)
+            LegadoRule.elements(currentDoc, listRule, js, vars).forEach { element ->
+                val title = textOfOr(element, rule.chapterName, currentBase, vars)
+                val link = linkOf(element, rule.chapterUrl, currentBase, vars)
                 if (title.isNotEmpty() && link.isNotEmpty()) {
                     chapters.putIfAbsent(link, title)
                 }
             }
             if (rule.nextTocUrl.isBlank()) break
-            val nextRaw = LegadoRule.value(currentDoc, rule.nextTocUrl, currentBase)?.trim().orEmpty()
+            val nextRaw = LegadoRule.value(currentDoc, rule.nextTocUrl, currentBase, js, vars)?.trim().orEmpty()
             if (nextRaw.isEmpty()) break
             val next = RuleParser.resolveUrl(fill(nextRaw), currentBase)
             if (!visitedPages.add(next)) break
@@ -341,7 +377,8 @@ class LegadoSource(
         rule: LegadoContentRule,
     ): ContentPaginator.ParsedPage {
         val doc = RuleParser.parse(html, pageUrl)
-        val container = LegadoRule.node(doc, rule.content) ?: doc.body()
+        val vars = jsVars(pageUrl)
+        val container = LegadoRule.node(doc, rule.content, js, vars) ?: doc.body()
         container.select("script,style,iframe,noscript").remove()
         container.select("img").forEach { image ->
             val raw = image.attr("data-original").ifBlank { image.attr("data-src").ifBlank { image.attr("src") } }
@@ -354,7 +391,7 @@ class LegadoSource(
         val next = if (rule.nextContentUrl.isBlank()) {
             null
         } else {
-            LegadoRule.value(doc, rule.nextContentUrl, pageUrl)
+            LegadoRule.value(doc, rule.nextContentUrl, pageUrl, js, vars)
                 ?.let { RuleParser.resolveUrl(fill(it), pageUrl) }
         }
         return ContentPaginator.ParsedPage(container.html(), next)
@@ -370,9 +407,24 @@ class LegadoSource(
         return lower.contains("@js:") || lower.contains("<js") || lower.contains("</js>")
     }
 
-    private fun hasUsableRule(rule: String): Boolean = rule.split("||").any { candidate ->
-        val trimmed = candidate.trim()
-        trimmed.isNotEmpty() && !trimmed.startsWith("@js:", ignoreCase = true) && !containsScript(trimmed)
+    private fun hasUsableRule(rule: String): Boolean =
+        rule.isNotBlank() && (!containsScript(rule) || hasJs)
+
+    private fun jsVars(
+        baseUrl: String,
+        key: String? = null,
+        page: Int? = null,
+        variables: Map<String, String?> = emptyMap(),
+    ): Map<String, String?> = buildMap {
+        putAll(variables)
+        put("baseUrl", baseUrl)
+        put("src", baseUrl)
+        put("source", origin)
+        if (key != null) {
+            put("key", key)
+            put("searchKey", key)
+        }
+        if (page != null) put("page", page.toString())
     }
 
     private fun hasPagePlaceholder(raw: String): Boolean = pagePattern.containsMatchIn(raw)
@@ -395,13 +447,11 @@ class LegadoSource(
         page: Int? = null,
         baseUrl: String = "$origin/",
     ): Pair<String, String> {
-        val prepared = when {
-            page != null -> fillPlaceholders(rawUrl, query.orEmpty(), page)
-            query != null -> fillSearchQuery(rawUrl, query)
-            else -> fill(rawUrl)
-        }
+        val variables = jsVars(baseUrl, key = query, page = page)
+        val scriptResolved = evaluateJsTemplate(rawUrl, variables, baseUrl) ?: rawUrl
+        val prepared = interpolateUrl(scriptResolved, query.orEmpty(), page, variables)
         val (urlPart, options) = parseUrlOptions(prepared)
-        if (containsScript(urlPart)) throw SourceException("该书源请求地址使用了 JS，当前版本暂不支持")
+        if (containsScript(urlPart)) throw SourceException("该书源请求地址的 JS 无法执行或没有返回有效地址")
         val unknown = unknownPlaceholder.find(urlPart)?.groupValues?.getOrNull(1)
         if (unknown != null) {
             throw SourceException("该书源地址使用了暂不支持的动态占位符：{{$unknown}}")
@@ -411,7 +461,8 @@ class LegadoSource(
             throw SourceException("无效的来源地址：${urlPart.take(120)}")
         }
         val requestBody = options.body?.let { body ->
-            if (page != null) fillPlaceholders(body, query.orEmpty(), page) else fill(body)
+            val scriptResolvedBody = evaluateJsTemplate(body, variables, baseUrl) ?: body
+            interpolateUrl(scriptResolvedBody, query.orEmpty(), page, variables)
         }
         val requestHeaders = headers + options.headers
         val html = network.request(
@@ -482,27 +533,60 @@ class LegadoSource(
         return runCatching { Regex(pattern).replace(html, replacement) }.getOrDefault(html)
     }
 
-    /** 支持 `{{key}}`、`{{searchKey}}`、旧式 `%s`、`{{page}}`、`{{page±n}}`、`{{baseUrl}}`。 */
-    private fun fillPlaceholders(raw: String, query: String, page: Int): String {
-        var out = fillSearchQuery(raw, query)
-        out = pagePattern.replace(out) { match ->
-            val offset = match.groupValues[1].replace(" ", "").toIntOrNull() ?: 0
-            (page + offset).toString()
-        }
-        return out.replace("{{baseUrl}}", origin)
-    }
-
-    private fun fillSearchQuery(raw: String, query: String): String {
+    /** 支持内置占位符，并用受限 JS 求值其它 `{{表达式}}`。 */
+    private fun interpolateUrl(
+        raw: String,
+        query: String,
+        page: Int?,
+        variables: Map<String, String?>,
+    ): String {
         val encoded = URLEncoder.encode(query, "UTF-8")
         var out = raw.replace("{{key}}", encoded).replace("{{searchKey}}", encoded)
+        out = out.replace("{{baseUrl}}", origin)
+        if (page != null) {
+            out = pagePattern.replace(out) { match ->
+                val offset = match.groupValues[1].replace(" ", "").toIntOrNull() ?: 0
+                (page + offset).toString()
+            }
+        }
         if (!raw.contains("{{key}}") && !raw.contains("{{searchKey}}") && out.contains("%s")) {
             out = out.replaceFirst("%s", encoded)
         }
-        return out.replace("{{baseUrl}}", origin)
+        if (!hasJs) return out
+        val exprVars = jsVars(
+            baseUrl = variables["baseUrl"].orEmpty(),
+            key = query,
+            page = page,
+            variables = variables,
+        )
+        return unknownPlaceholder.replace(out) { match ->
+            val expression = match.groupValues[1]
+            js.evaluate(expression, exprVars)?.takeIf { it.isNotBlank() } ?: match.value
+        }
+    }
+
+    private fun evaluateJsTemplate(raw: String, variables: Map<String, String?>, baseUrl: String): String? {
+        if (!hasJs) return null
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        val vars = jsVars(baseUrl, variables = variables)
+        if (trimmed.startsWith("@js:", ignoreCase = true)) {
+            return js.evaluate(trimmed.substring(4).trim(), vars)
+        }
+        if (!trimmed.contains("<js", ignoreCase = true)) return null
+        var out = trimmed
+        var guard = 0
+        while (guard++ < 10) {
+            val match = inlineJs.find(out) ?: break
+            val replacement = js.evaluate(match.groupValues[1], vars) ?: ""
+            out = out.replaceRange(match.range, replacement)
+        }
+        return out
     }
 
     private val pagePattern = Regex("""\{\{\s*page\s*([+-]\s*\d+)?\s*\}\}""")
     private val unknownPlaceholder = Regex("""\{\{\s*([^{}]+?)\s*\}\}""")
+    private val inlineJs = Regex("""<js>(.*?)</js>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 
     private fun fill(raw: String): String = raw.replace("{{baseUrl}}", origin)
 

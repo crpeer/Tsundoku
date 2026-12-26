@@ -5,6 +5,7 @@ import app.tsundoku.reader.data.local.toEntity
 import app.tsundoku.reader.data.local.toModel
 import app.tsundoku.reader.data.net.NetworkClient
 import app.tsundoku.reader.data.source.legado.LegadoSource
+import app.tsundoku.reader.data.source.legado.LegadoJs
 import app.tsundoku.reader.data.source.opds.OpdsSource
 import app.tsundoku.reader.data.source.rss.RssSource
 import app.tsundoku.reader.data.source.web.WebSource
@@ -23,6 +24,7 @@ import kotlinx.serialization.decodeFromString
 class SourceManager(
     private val sourceDao: SourceDao,
     private val network: NetworkClient,
+    private val legadoJsFactory: () -> LegadoJs = { LegadoJs.Noop },
 ) {
 
     val sources: Flow<List<BookSourceInfo>> =
@@ -53,7 +55,7 @@ class SourceManager(
         }.getOrNull()
 
         SourceType.LEGADO -> runCatching {
-            LegadoSource(info, SourceConfigs.json.decodeFromString<LegadoSourceConfig>(info.config), network)
+            LegadoSource(info, SourceConfigs.json.decodeFromString<LegadoSourceConfig>(info.config), network, legadoJsFactory())
         }.getOrNull()
 
         SourceType.OPDS -> runCatching {

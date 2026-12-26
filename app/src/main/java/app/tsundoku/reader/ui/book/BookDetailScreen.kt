@@ -70,6 +70,7 @@ import app.tsundoku.reader.domain.model.SourceType
 import app.tsundoku.reader.ui.common.CoverImage
 import app.tsundoku.reader.ui.common.appViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -78,6 +79,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
 
 data class RemoteBook(
     val sourceId: Long,
@@ -160,7 +162,9 @@ class BookDetailViewModel(
             }
             _state.update { it.copy(sourceName = source.info.name) }
             val details = try {
-                withTimeoutOrNull(DETAIL_TIMEOUT_MS) { source.details(target.url) }
+                withTimeoutOrNull(DETAIL_TIMEOUT_MS) {
+                    withContext(Dispatchers.IO) { source.details(target.url) }
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Throwable) {
@@ -170,7 +174,9 @@ class BookDetailViewModel(
             _state.update { it.copy(loadingStage = "正在读取章节目录…") }
             var chapterFailure: Throwable? = null
             val chapterItems = try {
-                withTimeoutOrNull(CHAPTER_TIMEOUT_MS) { source.chapters(target.url) }.orEmpty()
+                withTimeoutOrNull(CHAPTER_TIMEOUT_MS) {
+                    withContext(Dispatchers.IO) { source.chapters(target.url) }
+                }.orEmpty()
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
@@ -295,7 +301,7 @@ class BookDetailViewModel(
                 _state.update { it.copy(busy = false, message = "来源不可用") }
                 return@launch
             }
-            val items = runCatching { source.chapters(book.url) }.getOrNull()
+            val items = runCatching { withContext(Dispatchers.IO) { source.chapters(book.url) } }.getOrNull()
             if (items.isNullOrEmpty()) {
                 _state.update { it.copy(busy = false, message = "没有获取到章节") }
                 return@launch

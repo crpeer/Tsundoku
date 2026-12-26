@@ -78,7 +78,7 @@ object SourceFileParser {
                     lang = config.lang.trim().ifBlank { "zh" },
                     enabled = true,
                     config = SourceConfigs.json.encodeToString(config),
-                    iconUrl = null,
+                    iconUrl = SourceIconResolver.faviconUrl(config.baseUrl),
                     addedAt = now,
                 )
             }
@@ -94,7 +94,7 @@ object SourceFileParser {
                     lang = config.lang.trim().ifBlank { "zh" },
                     enabled = true,
                     config = SourceConfigs.json.encodeToString(config),
-                    iconUrl = null,
+                    iconUrl = SourceIconResolver.faviconUrl(config.feedUrl),
                     addedAt = now,
                 )
             }
@@ -110,7 +110,7 @@ object SourceFileParser {
                     lang = config.lang.trim().ifBlank { "zh" },
                     enabled = true,
                     config = SourceConfigs.json.encodeToString(config),
-                    iconUrl = null,
+                    iconUrl = SourceIconResolver.faviconUrl(config.url),
                     addedAt = now,
                 )
             }

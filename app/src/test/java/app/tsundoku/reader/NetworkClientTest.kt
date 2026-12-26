@@ -102,4 +102,17 @@ class NetworkClientTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun importedWebViewCookiesAreSentAndCanBeCleared() {
+        val client = NetworkClient(minHostIntervalMs = 0)
+        val url = "https://example.com/books/1"
+        client.importCookies("https://example.com/login", "sid=abc123; theme=dark")
+        val header = client.cookieHeader(url)
+        assertTrue(header.contains("sid=abc123"))
+        assertTrue(header.contains("theme=dark"))
+        assertEquals(2, client.cookiesFor(url).size)
+        client.clearCookies()
+        assertTrue(client.cookiesFor(url).isEmpty())
+    }
 }

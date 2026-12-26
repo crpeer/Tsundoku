@@ -37,18 +37,19 @@ Read local EPUB, TXT and PDF files, or aggregate web sources, OPDS catalogs, RSS
 | Type | Description |
 | --- | --- |
 | Web source | Declarative JSON rules using CSS selectors for search, chapter lists and content, with no coding required |
-| Legado (阅读) | Supports single `bookSource` objects and source packs imported directly from JSON files, with filtering before import; supports CSS / XPath / basic JSONPath, discovery categories, GET / POST, headers, cookies, paginated chapter lists and content replacement. JS / WebView rules report an explicit error; script execution is not supported yet |
+| Legado (阅读) | Supports single `bookSource` objects and source packs imported directly from JSON files, with filtering before import; supports CSS / XPath / basic JSONPath, sandboxed Rhino JS rules (`@js:` / `<js>` / dynamic search URLs and categories), discovery categories, GET / POST, headers, persistent cookies, in-app WebView login, paginated chapter lists and content replacement |
 | OPDS | Standard catalog protocol with folder navigation and automatic download/import |
 | RSS / Atom | Treats a subscription feed as a serialized book, with each entry as a chapter |
 | Local files | EPUB / TXT / PDF |
 
-“Add Source” uses the system file picker to read a JSON file directly, without copy-pasting. Manual editing/pasting remains available under the advanced option. Tsundoku web configs, OPDS/RSS configs and Legado sources all share the same entry point.
+“Add Source” uses the system file picker to read a JSON file directly, without copy-pasting. Manual editing/pasting remains available under the advanced option; the example template is display-only and is never prefilled into the input. The Discover and source-management screens prefer each site's icon when available.
 
 ### Search and updates
 
-- Concurrent global search across all enabled sources, with per-source progress, results and failure states
+- Concurrent global search across all enabled sources, with per-source progress, results and failure states; sources with results are automatically moved to the top
 - Optional “only show sources with results” filter; tapping a result opens details and adds the book to the library
-- Refresh source catalogs and check feeds for updates
+- Refresh source catalogs and check feeds for updates; the latest scan results and timestamp survive app restarts
+- In-app WebView login from source management / Discover lets users enter site credentials on the site's login page, then syncs and persists cookies for network requests
 - In-book search across cached chapter text
 
 ### Reader
@@ -226,6 +227,7 @@ Placeholders: `{{query}}` (URL-encoded) and `{{page}}`.
 - [x] Library categories, tags, reading status, sorting/filtering and book metadata editing
 - [x] Per-book reader setting overrides
 - [x] Change source on the book-details page
+- [x] Sandboxed Rhino JS rules, in-app WebView login and persistent cookies
 - [ ] Batch chapter downloads and offline cache management
 - [ ] Vertical-writing multi-column pagination
 - [ ] TTS and read-aloud playback

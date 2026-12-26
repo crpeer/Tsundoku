@@ -52,6 +52,7 @@ import app.tsundoku.reader.domain.model.SearchItem
 import app.tsundoku.reader.ui.common.CoverImage
 import app.tsundoku.reader.ui.common.appViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,6 +64,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
+
+/** 有搜索结果的来源始终排到最上面；同组内保持原始来源顺序。 */
+internal fun prioritizeSearchResults(
+    results: List<GlobalSearchViewModel.SourceResult>,
+): List<GlobalSearchViewModel.SourceResult> =
+    results.withIndex()
+        .sortedWith(
+            compareByDescending<IndexedValue<GlobalSearchViewModel.SourceResult>> { it.value.items.isNotEmpty() }
+                .thenBy { it.index },
+        )
+        .map { it.value }
 
 class GlobalSearchViewModel(private val container: AppContainer) : ViewModel() {
 
@@ -120,7 +133,7 @@ class GlobalSearchViewModel(private val container: AppContainer) : ViewModel() {
                                     source == null -> throw IllegalStateException("来源配置无法解析")
                                     !source.supportsSearch -> throw IllegalStateException("该书源未提供可用的搜索规则")
                                     else -> withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
-                                        source.search(keyword, 1)
+                                        withContext(Dispatchers.IO) { source.search(keyword, 1) }
                                     } ?: throw IllegalStateException("搜索超时（${SEARCH_TIMEOUT_MS / 1000} 秒）")
                                 }
                                 Result.success(items)
@@ -251,7 +264,7 @@ fun GlobalSearchScreen(
                             label = { Text("仅显示有结果") },
                         )
                         Text(
-                            text = "已完成 $finished/${results.size}",
+                            text = "已完成 $finished/${results.size} · 有结果 ${results.count { it.items.isNotEmpty() }}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
@@ -273,7 +286,7 @@ fun GlobalSearchScreen(
             }
         },
     ) { padding ->
-        val visible = results.filter { !onlyWithResults || it.items.isNotEmpty() }
+        val visible = prioritizeSearchResults(results).filter { !onlyWithResults || it.items.isNotEmpty() }
         if (results.isEmpty()) {
             Column(
                 modifier = Modifier.fillMaxSize().padding(padding).padding(32.dp),
@@ -295,7 +308,7 @@ fun GlobalSearchScreen(
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(bottom = 32.dp),
         ) {
-            items(visible, key = { it.source.id }) { result ->
+            items(visible) { result ->
                 Column(modifier = Modifier.padding(bottom = 12.dp)) {
                     Row(
                         modifier = Modifier

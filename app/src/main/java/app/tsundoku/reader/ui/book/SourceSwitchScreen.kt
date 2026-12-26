@@ -251,7 +251,9 @@ class SourceSwitchViewModel(
                     launch {
                         semaphore.withPermit {
                             val items = try {
-                                withTimeoutOrNull(SEARCH_TIMEOUT_MS) { source.search(query, 1) }
+                                withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
+                                    withContext(Dispatchers.IO) { source.search(query, 1) }
+                                }
                             } catch (error: CancellationException) {
                                 throw error
                             } catch (_: Throwable) {
@@ -324,7 +326,9 @@ class SourceSwitchViewModel(
                 return@launch
             }
             val details = try {
-                withTimeoutOrNull(DETAIL_TIMEOUT_MS) { source.details(candidate.item.url) }
+                withTimeoutOrNull(DETAIL_TIMEOUT_MS) {
+                    withContext(Dispatchers.IO) { source.details(candidate.item.url) }
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Throwable) {
@@ -333,7 +337,9 @@ class SourceSwitchViewModel(
             if (!isActive) return@launch
             var chapterFailure: Throwable? = null
             val chapters = try {
-                withTimeoutOrNull(CHAPTER_TIMEOUT_MS) { source.chapters(candidate.item.url) }
+                withTimeoutOrNull(CHAPTER_TIMEOUT_MS) {
+                    withContext(Dispatchers.IO) { source.chapters(candidate.item.url) }
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
@@ -385,7 +391,9 @@ class SourceSwitchViewModel(
 
     private suspend fun searchWithTimeout(source: BookSource, keyword: String): Result<List<SearchItem>> =
         try {
-            val items = withTimeoutOrNull(SEARCH_TIMEOUT_MS) { source.search(keyword, 1) }
+            val items = withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
+                withContext(Dispatchers.IO) { source.search(keyword, 1) }
+            }
                 ?: throw IllegalStateException("搜索超时（${SEARCH_TIMEOUT_MS / 1000} 秒）")
             Result.success(items)
         } catch (error: CancellationException) {
@@ -767,7 +775,7 @@ private fun SourcePickRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        SourceAvatar(source.name, Modifier.size(38.dp))
+        SourceAvatar(source, Modifier.size(38.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = source.name,

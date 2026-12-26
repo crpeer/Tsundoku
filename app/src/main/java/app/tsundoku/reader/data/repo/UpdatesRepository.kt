@@ -3,6 +3,9 @@ package app.tsundoku.reader.data.repo
 import app.tsundoku.reader.data.local.ChapterEntity
 import app.tsundoku.reader.data.source.SourceManager
 import app.tsundoku.reader.domain.model.Book
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 
 /**
  * 追更扫描：拿书架里每本远端书的目录和本地章节对比，把新增章节追加进来。
@@ -14,6 +17,7 @@ class UpdatesRepository(
     private val sources: SourceManager,
 ) {
 
+    @Serializable
     data class UpdateResult(
         val bookId: Long,
         val title: String,
@@ -37,7 +41,7 @@ class UpdatesRepository(
         val source = runCatching { sources.sourceById(book.sourceId) }.getOrNull()
             ?: return UpdateResult(book.id, book.title, 0, -1, null, "来源不可用")
 
-        val remote = runCatching { source.chapters(book.url) }.getOrElse { error ->
+        val remote = runCatching { withContext(Dispatchers.IO) { source.chapters(book.url) } }.getOrElse { error ->
             return UpdateResult(book.id, book.title, 0, -1, null, error.message ?: "目录获取失败")
         }
         if (remote.isEmpty()) {
