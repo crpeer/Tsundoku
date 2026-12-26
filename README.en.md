@@ -155,7 +155,7 @@ You can also open the repository root in Android Studio and sync normally.
 
 ### Releases and signing
 
-Pushing a `v*` tag runs the Release workflow: unit tests and lint, signed APK build and verification, SHA-256 generation, then publishing to GitHub Releases. The tag version must match `versionName` in `app/build.gradle.kts`. Tags with suffixes such as `-dev` or `-beta` are automatically published as GitHub Pre-releases.
+Pushing a `v*` tag runs the Release workflow: unit tests and lint, signed APK build and verification, SHA-256 generation and GitHub artifact build-provenance attestation, then publishing to GitHub Releases. The tag version must match `versionName` in `app/build.gradle.kts`. Tags with suffixes such as `-dev` or `-beta` are automatically published as GitHub Pre-releases.
 
 Repository Actions Secrets required:
 

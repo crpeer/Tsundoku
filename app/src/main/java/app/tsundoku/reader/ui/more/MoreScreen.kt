@@ -57,6 +57,7 @@ import app.tsundoku.reader.data.prefs.ReaderTheme
 import app.tsundoku.reader.di.AppContainer
 import app.tsundoku.reader.data.storage.StorageHealthReport
 import app.tsundoku.reader.domain.model.BookSourceInfo
+import app.tsundoku.reader.BuildConfig
 import app.tsundoku.reader.ui.common.SectionTitle
 import app.tsundoku.reader.ui.common.appViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -263,7 +264,7 @@ fun MoreScreen(
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text("积读", style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        "Mihon 风格的多来源电子书阅读器 · v0.3.0-dev.1",
+                        "Mihon 风格的多来源电子书阅读器 · v${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
