@@ -181,7 +181,7 @@ fun MoreScreen(
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text("积读", style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        "Mihon 风格的多来源电子书阅读器 · v0.2.0",
+                        "Mihon 风格的多来源电子书阅读器 · v0.3.0-dev.1",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
