@@ -34,7 +34,7 @@ Read local EPUB, TXT and PDF files, or aggregate web sources, OPDS catalogs, RSS
 | Type | Description |
 | --- | --- |
 | Web source | Declarative JSON rules using CSS selectors for search, chapter lists and content, with no coding required |
-| Legado (阅读) | Supports single `bookSource` objects and source packs imported directly from JSON files, with filtering before import |
+| Legado (阅读) | Supports single `bookSource` objects and source packs imported directly from JSON files, with filtering before import; supports CSS / XPath, GET / POST, headers, cookies, paginated chapter lists and content replacement, but no sandboxed JS yet |
 | OPDS | Standard catalog protocol with folder navigation and automatic download/import |
 | RSS / Atom | Treats a subscription feed as a serialized book, with each entry as a chapter |
 | Local files | EPUB / TXT / PDF |
@@ -61,7 +61,9 @@ Read local EPUB, TXT and PDF files, or aggregate web sources, OPDS catalogs, RSS
 - EPUB: loads original XHTML and relative resources, preserving images, CSS and footnotes
 - PDF: page-by-page rendering and horizontal paging using Android's system `PdfRenderer`
 - Table of contents, previous/next chapter and automatic reading-position persistence
+- Prefetches the next chapter in the background and caches it for instant navigation
 - **Annotations and bookmarks:** long-press selected text to highlight in four colors, add notes, copy or search within the book; includes note editing, an annotation list and bookmarks
+- Annotations store the original quote in addition to DOM paths, providing a fallback anchor if layout or DOM structure changes
 
 ### Book storage
 
@@ -80,10 +82,17 @@ Books use a Mihon-style “one folder per book” layout, making per-book backup
 - Books are stored in app-private storage by default. Open **More → Book storage location** to select a top-level `Tsundoku` folder via Android's SAF folder picker
 - Avoid restricted system folders such as `Documents` and `Downloads`
 - Switching locations copies existing books one by one with progress; files in the previous location are retained as a safety backup
+- **Storage health check:** read-only scan for missing local book files, missing covers, orphan folders and revoked SAF access; it never deletes files automatically
 - Metadata is written into each book's `meta.json` by default and can be moved back to private `meta/` storage in settings
 - With an external SAF location, original files, covers, metadata and migrated EPUB pages live in the selected book folders. Newly imported EPUBs in external storage use the app-private `reader-cache` as their unpacked reading cache
 
 References: [Mihon - Storage location](https://mihon.app/docs/faq/storage) · [Mihon - Local source](https://mihon.app/docs/guides/local-source/) · [Mihon - Reader settings](https://mihon.app/docs/guides/reader-settings)
+
+### Backup and restore
+
+- **More → Export backup** writes a versioned, SHA-256-verified ZIP containing the library, cached chapters, sources, progress, annotations, bookmarks and reading settings
+- **More → Restore from backup** asks for confirmation first; chapters and annotations for matching books are replaced from the backup while books not present in the backup are kept
+- v1 backups do not include original local book files (EPUB / TXT / PDF); those remain in the configured storage location and can be backed up with the book folders
 
 ---
 
@@ -204,6 +213,9 @@ Placeholders: `{{query}}` (URL-encoded) and `{{page}}`.
 
 - [x] Open EPUB / TXT / PDF directly from a file manager and import them into the reader
 - [x] Import web / OPDS / RSS / Legado sources and source packs from JSON files
+- [x] Versioned full backup / restore (library, sources, progress, annotations, bookmarks, reading settings)
+- [x] Cancellable networking, cookies, per-host rate limiting and retries
+- [x] Source deletion impact warning and read-only storage health check
 - [x] Page-based reading by default, selectable scroll mode, and tap / swipe / volume-key navigation
 - [x] In-app text-selection annotations, highlights, notes, bookmarks and page-turn animations
 - [x] Mihon-style one-folder-per-book storage, SAF custom storage locations and book migration

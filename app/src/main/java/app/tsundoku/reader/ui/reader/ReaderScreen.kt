@@ -252,6 +252,7 @@ class ReaderViewModel(
     private var saveJob: Job? = null
     private var searchJob: Job? = null
     private var currentOffset = 0
+    private var prefetchJob: Job? = null
 
     /** 下一次加载章节时要用的相对位置，消费一次就清空。 */
     private var pendingRatio = -1f
@@ -598,6 +599,7 @@ class ReaderViewModel(
                 endPath = it.endPath,
                 endOffset = it.endOffset,
                 color = it.color,
+                text = it.text,
             )
         }
 
@@ -631,6 +633,7 @@ class ReaderViewModel(
 
     private fun loadChapter(index: Int) {
         loadJob?.cancel()
+        prefetchJob?.cancel()
         loadJob = viewModelScope.launch {
             val current = book.value ?: run {
                 _content.value = ChapterContent.Failure("找不到这本书")
@@ -653,10 +656,12 @@ class ReaderViewModel(
             val localPath = stored?.takeIf { it.isNotBlank() && File(it).exists() }
             if (localPath != null) {
                 _content.value = ChapterContent.Ready(html = null, localPath = localPath)
+                prefetchNext(index)
                 return@launch
             }
             if (!stored.isNullOrBlank()) {
                 _content.value = ChapterContent.Ready(html = stored, localPath = null)
+                prefetchNext(index)
                 return@launch
             }
 
@@ -679,7 +684,24 @@ class ReaderViewModel(
             } else {
                 container.library.cacheContent(current.id, index, html)
                 _content.value = ChapterContent.Ready(html = html, localPath = null)
+                prefetchNext(index)
             }
+        }
+    }
+
+    /** 当前章节就绪后预取下一章并写入章节缓存；切换章节时自动取消。 */
+    private fun prefetchNext(chapterIndex: Int) {
+        val current = book.value ?: return
+        if (current.sourceId == Book.LOCAL_SOURCE_ID) return
+        val next = chapters.value.getOrNull(chapterIndex + 1) ?: return
+        if (next.url.isBlank() || !next.content.isNullOrBlank()) return
+        prefetchJob?.cancel()
+        val bookId = current.id
+        prefetchJob = viewModelScope.launch {
+            delay(350)
+            val source = runCatching { container.sources.sourceById(current.sourceId) }.getOrNull() ?: return@launch
+            val html = runCatching { source.content(next.url) }.getOrNull() ?: return@launch
+            if (html.isNotBlank()) container.library.cacheContent(bookId, chapterIndex + 1, html)
         }
     }
 }

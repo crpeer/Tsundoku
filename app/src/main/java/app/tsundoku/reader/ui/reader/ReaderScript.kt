@@ -215,7 +215,7 @@ internal object ReaderScript {
     return n;
   }
 
-  function rangeOf(a) {
+  function rangeFromPath(a) {
     var sn = nodeAt(a.sp);
     var en = nodeAt(a.ep);
     if (!sn || !en) return null;
@@ -227,6 +227,50 @@ internal object ReaderScript {
     } catch (e) {
       return null;
     }
+  }
+
+  /** 路径失效时的回退：在正文文本节点里查找保存的原文字，支持跨多个文本节点。 */
+  function rangeByText(text) {
+    if (!text) return null;
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+    var parts = [];
+    var full = '';
+    var node;
+    while ((node = walker.nextNode())) {
+      if (!node.nodeValue) continue;
+      parts.push({ n: node, start: full.length, length: node.nodeValue.length });
+      full += node.nodeValue;
+    }
+    var idx = full.indexOf(text);
+    if (idx < 0) return null;
+    var end = idx + text.length;
+    var sn = null, so = 0, en = null, eo = 0;
+    for (var i = 0; i < parts.length; i++) {
+      var part = parts[i];
+      var partEnd = part.start + part.length;
+      if (!sn && idx < partEnd) { sn = part.n; so = idx - part.start; }
+      if (sn && end <= partEnd) { en = part.n; eo = end - part.start; break; }
+    }
+    if (!sn || !en) return null;
+    try {
+      var r = document.createRange();
+      r.setStart(sn, so);
+      r.setEnd(en, eo);
+      return r;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function rangeOf(a) {
+    var r = rangeFromPath(a);
+    var expected = a.t ? String(a.t).trim() : '';
+    if (r && (!expected || String(r.toString()).trim() === expected)) return r;
+    if (expected) {
+      var fallback = rangeByText(a.t);
+      if (fallback) return fallback;
+    }
+    return r;
   }
 
   /** 用 CSS Custom Highlight API 渲染高亮：不改 DOM，所以路径永远有效。 */

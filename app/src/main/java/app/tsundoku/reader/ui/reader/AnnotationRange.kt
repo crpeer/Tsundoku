@@ -17,6 +17,8 @@ data class AnnotationRange(
     val endPath: String,
     val endOffset: Int,
     val color: Int,
+    /** 原始文本；DOM 路径失效时用于回退定位。 */
+    val text: String = "",
 )
 
 /**
@@ -116,6 +118,7 @@ fun List<AnnotationRange>.toHighlightJson(): String =
             append(",\"ep\":").append(jsonQuote(a.endPath))
             append(",\"eo\":").append(a.endOffset)
             append(",\"color\":").append(a.color)
+            append(",\"t\":").append(jsonQuote(a.text))
             append('}')
         }
     }

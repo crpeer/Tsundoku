@@ -265,7 +265,16 @@ class AnnotationHitTestTest {
 
     @Test
     fun highlightJsonKeepsIdsAndOffsets() {
-        val json = listOf(partial, AnnotationRange("b\"q", "0/9/0", 1, "0/9/0", 2, 3))
+        val withText = AnnotationRange(
+            id = "txt",
+            startPath = "0/1/0",
+            startOffset = 0,
+            endPath = "0/1/0",
+            endOffset = 2,
+            color = 1,
+            text = "正文",
+        )
+        val json = listOf(partial, AnnotationRange("b\"q", "0/9/0", 1, "0/9/0", 2, 3), withText)
             .toHighlightJson()
         assertTrue(json.startsWith("["))
         assertTrue(json.endsWith("]"))
@@ -275,5 +284,6 @@ class AnnotationHitTestTest {
         assertTrue(json.contains("\"eo\":7"))
         // 引号必须被转义，否则整段脚本会语法错误
         assertTrue(json.contains("\\\""))
+        assertTrue(json.contains("\"t\":\"正文\""))
     }
 }

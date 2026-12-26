@@ -9,6 +9,7 @@ import org.jsoup.nodes.Element
  * 支持：
  *  - 选择器：`class.xxx` / `id.xxx` / `tag.xxx` / 原生 CSS
  *  - 链式下钻：`class.list@tag.a@href`，带索引的 `tr.0` / `a.1` / `td.-1`
+ *  - 选择器：`@XPath:` / 以 `/` 开头的 XPath、`@CSS:` 前缀
  *  - 取值：`text` / `ownText` / `html` / `all` / `href` / `src` / 任意属性名
  *  - 兜底：`||`（取第一个非空）
  *  - 后处理：`##正则`（筛选）与 `##正则##替换`
@@ -28,6 +29,9 @@ object LegadoRule {
     fun elements(root: Element, rule: String): List<Element> {
         val first = primary(rule)
         if (first.isEmpty()) return emptyList()
+        if (isXPath(first)) {
+            return runCatching { root.selectXpath(xpathExpression(first)).toList() }.getOrDefault(emptyList())
+        }
         val parts = first.split("@")
         var nodes = selectToken(root, parts.first())
         for (index in 1 until parts.size) {
@@ -43,6 +47,9 @@ object LegadoRule {
     fun node(root: Element, rule: String): Element? {
         val first = primary(rule)
         if (first.isEmpty()) return null
+        if (isXPath(first)) {
+            return runCatching { root.selectXpath(xpathExpression(first)).firstOrNull() }.getOrNull()
+        }
         val parts = first.split("@")
         var nodes = selectToken(root, parts.first())
         for (index in 1 until parts.size) {
@@ -59,9 +66,15 @@ object LegadoRule {
         for (candidate in rule.split("||")) {
             val trimmed = candidate.trim()
             if (trimmed.isEmpty() || trimmed.startsWith("@js:")) continue
-            val body = trimmed.substringBefore("##").trim()
+            val body = trimmed.substringBefore("##").trim().removePrefix("@CSS:")
             val post = trimmed.substringAfter("##", "")
-            val extracted = rawValue(root, body) ?: continue
+            val extracted = if (isXPath(body)) {
+                xpathValue(root, xpathExpression(body))?.let { value ->
+                    value to urlAttributeRegex.containsMatchIn(body)
+                }
+            } else {
+                rawValue(root, body)
+            } ?: continue
             val withPost = if (post.isEmpty()) extracted.first else applyPost(extracted.first, post)
             val out = withPost.trim()
             if (out.isEmpty()) continue
@@ -76,7 +89,30 @@ object LegadoRule {
             .firstOrNull { it.isNotEmpty() && !it.startsWith("@js:") }
             ?.substringBefore("##")
             ?.trim()
+            ?.removePrefix("@CSS:")
             .orEmpty()
+
+    private fun isXPath(rule: String): Boolean =
+        rule.startsWith("@XPath:", ignoreCase = true) || rule.startsWith("/")
+
+    private fun xpathExpression(rule: String): String =
+        if (rule.startsWith("@XPath:", ignoreCase = true)) rule.substring(7) else rule
+
+    private fun xpathValue(root: Element, expression: String): String? {
+        val attr = xpathAttributePattern.matchEntire(expression.trim())
+        if (attr != null) {
+            val nodeExpr = attr.groupValues[1]
+            val name = attr.groupValues[2]
+            val node = runCatching { root.selectXpath(nodeExpr).firstOrNull() }.getOrNull()
+            return node?.attr(name)?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        val nodeExpr = expression.trim().replace(xpathTextSuffix, "")
+        return runCatching { root.selectXpath(nodeExpr).firstOrNull()?.text()?.trim() }.getOrNull()
+    }
+
+    private val urlAttributeRegex = Regex("""/@(?:href|src|content|poster|data-src)$""", RegexOption.IGNORE_CASE)
+    private val xpathAttributePattern = Regex("""^(.*)/@([A-Za-z_][\w:.-]*)\s*$""")
+    private val xpathTextSuffix = Regex("""/text\(\)\s*$""")
 
     /** 返回 (原值, 是否 URL 属性)。 */
     private fun rawValue(root: Element, spec: String): Pair<String, Boolean>? {

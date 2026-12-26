@@ -46,4 +46,10 @@ class ReaderAnnotationScriptTest {
         assertTrue(script.contains("var offset = caret ? caret.startOffset : -1"))
         assertFalse(script.contains("intersectsNode"))
     }
+
+    @Test
+    fun annotationRangeHasTextFallbackWhenDomPathDrifts() {
+        assertTrue(script.contains("function rangeByText"))
+        assertTrue(script.contains("var fallback = rangeByText(a.t)"))
+    }
 }

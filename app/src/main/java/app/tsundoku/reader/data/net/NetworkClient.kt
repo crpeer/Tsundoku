@@ -13,8 +13,10 @@ import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -52,8 +54,17 @@ class NetworkClient(
         url: String,
         headers: Map<String, String> = emptyMap(),
         retries: Int = DEFAULT_RETRIES,
+    ): String = request(url, method = "GET", headers = headers, retries = retries)
+
+    suspend fun request(
+        url: String,
+        method: String = "GET",
+        headers: Map<String, String> = emptyMap(),
+        body: String? = null,
+        charset: String? = null,
+        retries: Int = DEFAULT_RETRIES,
     ): String = withRetry(retries) {
-        val request = Request.Builder()
+        val requestBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", USER_AGENT)
             .header(
@@ -61,9 +72,16 @@ class NetworkClient(
                 "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
             )
             .apply { headers.forEach { (k, v) -> header(k, v) } }
-            .build()
+        if (method.equals("POST", ignoreCase = true)) {
+            val contentType = headers.entries
+                .firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
+                ?.value
+                ?.toMediaTypeOrNull()
+                ?: "application/x-www-form-urlencoded; charset=UTF-8".toMediaTypeOrNull()
+            requestBuilder.post((body ?: "").toRequestBody(contentType))
+        }
         rateLimit(url)
-        awaitText(request)
+        awaitText(requestBuilder.build(), charset)
     }
 
     suspend fun download(
@@ -119,7 +137,7 @@ class NetworkClient(
         }
     }
 
-    private suspend fun awaitText(request: Request): String = suspendCancellableCoroutine { cont ->
+    private suspend fun awaitText(request: Request, charsetOverride: String? = null): String = suspendCancellableCoroutine { cont ->
         val call = client.newCall(request)
         cont.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
@@ -146,7 +164,7 @@ class NetworkClient(
                         val bytes = body.byteStream().use { input ->
                             readLimited(input, MAX_TEXT_BYTES, request.url.toString())
                         }
-                        decode(bytes, body.contentType())
+                        decode(bytes, body.contentType(), charsetOverride)
                     }
                     if (cont.isActive) cont.resume(text)
                 } catch (error: Throwable) {
@@ -215,8 +233,11 @@ class NetworkClient(
         })
     }
 
-    private fun decode(bytes: ByteArray, contentType: MediaType?): String {
+    private fun decode(bytes: ByteArray, contentType: MediaType?, charsetOverride: String? = null): String {
         if (bytes.isEmpty()) return ""
+        charsetOverride?.takeIf { it.isNotBlank() }?.let { declared ->
+            runCatching { return String(bytes, charset(declared)) }
+        }
         contentType?.charset()?.let { return String(bytes, it) }
         if (bytes.size >= 3 &&
             bytes[0] == 0xEF.toByte() &&

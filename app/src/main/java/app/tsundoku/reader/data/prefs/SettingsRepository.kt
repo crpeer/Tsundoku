@@ -77,29 +77,6 @@ enum class ReaderTapZone(val label: String, val key: String) {
     DISABLED("禁用", "disabled"),
 }
 
-/** 跨页显示：从不 / 总是 / 仅宽屏（横屏）。 */
-@Serializable
-enum class ReaderDualPage(val label: String) {
-    NEVER("从不"),
-    ALWAYS("总是"),
-    WIDE("仅宽屏"),
-}
-
-/** 进度显示：百分比 / 分数。 */
-@Serializable
-enum class ReaderProgressStyle(val label: String) {
-    PERCENT("百分比"),
-    FRACTION("分数"),
-}
-
-/** 中文变体转换（简繁）。 */
-@Serializable
-enum class ReaderChineseVariant(val label: String) {
-    NONE("不转换"),
-    S_TO_T("简转繁"),
-    T_TO_S("繁转简"),
-}
-
 @Serializable
 data class ReaderSettings(
     val fontSize: Int = 19,
@@ -118,15 +95,7 @@ data class ReaderSettings(
     val pageAnim: ReaderPageAnim = ReaderPageAnim.NONE,
     val tapZone: ReaderTapZone = ReaderTapZone.DEFAULT,
     val volumeKeys: Boolean = false,
-    val dualPage: ReaderDualPage = ReaderDualPage.NEVER,
     val highlightOpacity: Float = 0.35f,
-    val autoScrollSpeed: Int = 40,
-    val chineseVariant: ReaderChineseVariant = ReaderChineseVariant.NONE,
-    val replaceQuotes: Boolean = false,
-    val showHeaderFooter: Boolean = false,
-    val progressStyle: ReaderProgressStyle = ReaderProgressStyle.FRACTION,
-    val readingRuler: Boolean = false,
-    val paragraphFocus: Boolean = false,
     /** true = meta.json 写进书籍目录；false = 写到 files/meta/<id>.json。 */
     val metadataInBookDir: Boolean = true,
 )
@@ -152,15 +121,7 @@ class SettingsRepository(private val context: Context) {
     private val pageAnimKey = stringPreferencesKey("reader_page_anim")
     private val tapZoneKey = stringPreferencesKey("reader_tap_zone")
     private val volumeKeysKey = booleanPreferencesKey("reader_volume_keys")
-    private val dualPageKey = stringPreferencesKey("reader_dual_page")
     private val highlightOpacityKey = floatPreferencesKey("reader_highlight_opacity")
-    private val autoScrollSpeedKey = intPreferencesKey("reader_auto_scroll_speed")
-    private val chineseVariantKey = stringPreferencesKey("reader_chinese_variant")
-    private val replaceQuotesKey = booleanPreferencesKey("reader_replace_quotes")
-    private val headerFooterKey = booleanPreferencesKey("reader_header_footer")
-    private val progressStyleKey = stringPreferencesKey("reader_progress_style")
-    private val readingRulerKey = booleanPreferencesKey("reader_reading_ruler")
-    private val paragraphFocusKey = booleanPreferencesKey("reader_paragraph_focus")
 
     val readerSettings: Flow<ReaderSettings> = context.settingsDataStore.data.map { prefs ->
         ReaderSettings(
@@ -181,15 +142,7 @@ class SettingsRepository(private val context: Context) {
             pageAnim = enumOf(prefs[pageAnimKey], ReaderPageAnim.NONE),
             tapZone = enumOf(prefs[tapZoneKey], ReaderTapZone.DEFAULT),
             volumeKeys = prefs[volumeKeysKey] ?: false,
-            dualPage = enumOf(prefs[dualPageKey], ReaderDualPage.NEVER),
             highlightOpacity = prefs[highlightOpacityKey] ?: 0.35f,
-            autoScrollSpeed = prefs[autoScrollSpeedKey] ?: 40,
-            chineseVariant = enumOf(prefs[chineseVariantKey], ReaderChineseVariant.NONE),
-            replaceQuotes = prefs[replaceQuotesKey] ?: false,
-            showHeaderFooter = prefs[headerFooterKey] ?: false,
-            progressStyle = enumOf(prefs[progressStyleKey], ReaderProgressStyle.FRACTION),
-            readingRuler = prefs[readingRulerKey] ?: false,
-            paragraphFocus = prefs[paragraphFocusKey] ?: false,
         )
     }
 
@@ -267,40 +220,8 @@ class SettingsRepository(private val context: Context) {
         context.settingsDataStore.edit { it[volumeKeysKey] = value }
     }
 
-    suspend fun setDualPage(value: ReaderDualPage) {
-        context.settingsDataStore.edit { it[dualPageKey] = value.name }
-    }
-
     suspend fun setHighlightOpacity(value: Float) {
         context.settingsDataStore.edit { it[highlightOpacityKey] = value.coerceIn(0.1f, 0.8f) }
-    }
-
-    suspend fun setAutoScrollSpeed(value: Int) {
-        context.settingsDataStore.edit { it[autoScrollSpeedKey] = value.coerceIn(10, 100) }
-    }
-
-    suspend fun setChineseVariant(value: ReaderChineseVariant) {
-        context.settingsDataStore.edit { it[chineseVariantKey] = value.name }
-    }
-
-    suspend fun setReplaceQuotes(value: Boolean) {
-        context.settingsDataStore.edit { it[replaceQuotesKey] = value }
-    }
-
-    suspend fun setShowHeaderFooter(value: Boolean) {
-        context.settingsDataStore.edit { it[headerFooterKey] = value }
-    }
-
-    suspend fun setProgressStyle(style: ReaderProgressStyle) {
-        context.settingsDataStore.edit { it[progressStyleKey] = style.name }
-    }
-
-    suspend fun setReadingRuler(value: Boolean) {
-        context.settingsDataStore.edit { it[readingRulerKey] = value }
-    }
-
-    suspend fun setParagraphFocus(value: Boolean) {
-        context.settingsDataStore.edit { it[paragraphFocusKey] = value }
     }
 
     /** 恢复备份时整体替换阅读设置，保持与导出时的字段一一对应。 */
@@ -324,15 +245,7 @@ class SettingsRepository(private val context: Context) {
             prefs[pageAnimKey] = value.pageAnim.name
             prefs[tapZoneKey] = value.tapZone.name
             prefs[volumeKeysKey] = value.volumeKeys
-            prefs[dualPageKey] = value.dualPage.name
             prefs[highlightOpacityKey] = value.highlightOpacity.coerceIn(0.1f, 0.8f)
-            prefs[autoScrollSpeedKey] = value.autoScrollSpeed.coerceIn(10, 100)
-            prefs[chineseVariantKey] = value.chineseVariant.name
-            prefs[replaceQuotesKey] = value.replaceQuotes
-            prefs[headerFooterKey] = value.showHeaderFooter
-            prefs[progressStyleKey] = value.progressStyle.name
-            prefs[readingRulerKey] = value.readingRuler
-            prefs[paragraphFocusKey] = value.paragraphFocus
         }
     }
 }
