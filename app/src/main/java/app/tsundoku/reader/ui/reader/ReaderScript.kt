@@ -69,6 +69,7 @@ internal object ReaderScript {
   var CFG_VH = __VH__;
   var DPR = __DPR__;
   var annotations = [];
+  var suppressClickUntil = 0;
 
   /** 视口尺寸固定用 Kotlin 侧量到的值，见 build() 的注释。 */
   function vw() { return CFG_VW; }
@@ -338,6 +339,7 @@ internal object ReaderScript {
    * 注意不能先算区域再上报，否则「点击区域被禁用」就会退回成「中间区域」。
    */
   document.addEventListener('click', function (e) {
+    if (Date.now() < suppressClickUntil) return;
     var t = e.target;
     if (t && t.closest && t.closest('a')) return;
     if (window.getSelection && String(window.getSelection()).length > 0) return;
@@ -354,30 +356,62 @@ internal object ReaderScript {
     } catch (err) {}
   }, true);
 
-  var sx = 0, sy = 0, st = 0, tracking = false;
+  var touch = null;
+  function clearTouchTimer(t) {
+    if (!t || !t.lpTimer) return;
+    window.clearTimeout(t.lpTimer);
+    t.lpTimer = 0;
+  }
   document.addEventListener('touchstart', function (e) {
-    if (e.touches.length !== 1) { tracking = false; return; }
-    tracking = true;
-    sx = e.touches[0].clientX;
-    sy = e.touches[0].clientY;
-    st = Date.now();
+    if (touch) clearTouchTimer(touch);
+    if (e.touches.length !== 1) { touch = null; return; }
+    var t = e.touches[0];
+    var current = { sx: t.clientX, sy: t.clientY, st: Date.now(), longPress: false, lpTimer: 0 };
+    current.lpTimer = window.setTimeout(function () {
+      if (touch === current) current.longPress = true;
+      current.lpTimer = 0;
+    }, 450);
+    touch = current;
   }, { passive: true });
 
   document.addEventListener('touchend', function (e) {
-    if (!tracking) return;
-    tracking = false;
-    if (!PAGED) return;
+    if (!touch) return;
+    var current = touch;
+    touch = null;
+    clearTouchTimer(current);
+    if (!PAGED || current.longPress || Date.now() - current.st > 700) return;
+    var sel = window.getSelection();
+    if (sel && String(sel).length > 0) return;
     var t = e.changedTouches[0];
     if (!t) return;
-    var dx = t.clientX - sx;
-    var dy = t.clientY - sy;
-    if (Date.now() - st > 700) return;
-    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) send(dx < 0 ? 1 : -1);
+    var dx = t.clientX - current.sx;
+    var dy = t.clientY - current.sy;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      // 阻止浏览器在滑动后补发 click，否则一次滑动可能翻两页。
+      suppressClickUntil = Date.now() + 450;
+      send(dx < 0 ? 1 : -1);
+    }
   }, { passive: true });
 
   document.addEventListener('touchmove', function (e) {
-    if (PAGED && e.touches.length === 1 && e.cancelable) e.preventDefault();
+    if (!touch || e.touches.length !== 1) return;
+    var t = e.touches[0];
+    var dx = t.clientX - touch.sx;
+    var dy = t.clientY - touch.sy;
+    if (Math.abs(dx) > 8 || Math.abs(dy) > 8) clearTouchTimer(touch);
+    // 长按选字或拖动选区手柄时，不能拦截 touchmove，否则系统选区会失效。
+    if (!PAGED || touch.longPress) return;
+    var sel = window.getSelection();
+    if (sel && String(sel).length > 0) return;
+    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      if (e.cancelable) e.preventDefault();
+    }
   }, { passive: false });
+
+  document.addEventListener('touchcancel', function () {
+    if (touch) clearTouchTimer(touch);
+    touch = null;
+  }, { passive: true });
 
   var selTimer = 0;
   function scheduleSelection() {
@@ -402,6 +436,16 @@ internal object ReaderScript {
     ensure: ensure,
     turn: function (d) {
       ensure();
+      if (!PAGED) {
+        var before = pos();
+        if ((d > 0 && before >= maxScroll - 2) || (d < 0 && before <= 2)) return 'false';
+        var span = Math.max(1, Math.round((VERTICAL ? vw() : vh()) * 0.9));
+        var target = Math.max(0, Math.min(maxScroll, before + (d || 0) * span));
+        if (Math.abs(target - before) < 2) return 'false';
+        scrollToPos(target);
+        report();
+        return 'true';
+      }
       var s = state();
       var t = s.page + d;
       if (t < 0 || t >= pages) return 'false';

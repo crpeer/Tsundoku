@@ -108,6 +108,9 @@ class LibraryRepository(
     suspend fun setInLibrary(bookId: Long, inLibrary: Boolean) =
         bookDao.setInLibrary(bookId, inLibrary)
 
+    suspend fun updateStorageLocation(bookId: Long, url: String, coverPath: String?) =
+        bookDao.updateStorageLocation(bookId, url, coverPath, System.currentTimeMillis())
+
     suspend fun updateMeta(
         bookId: Long,
         title: String,

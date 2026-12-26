@@ -99,7 +99,7 @@ data class ReaderSettings(
     val textIndent: Float = 2f,
     val horizontalPadding: Int = 20,
     val writingMode: ReaderWritingMode = ReaderWritingMode.HORIZONTAL,
-    val layout: ReaderLayout = ReaderLayout.SCROLL,
+    val layout: ReaderLayout = ReaderLayout.PAGED,
     val letterSpacing: Float = 0f,
     val wordSpacing: Float = 0f,
     val justify: Boolean = false,
@@ -116,7 +116,7 @@ data class ReaderSettings(
     val readingRuler: Boolean = false,
     val paragraphFocus: Boolean = false,
     /** true = meta.json 写进书籍目录；false = 写到 files/meta/<id>.json。 */
-    val metadataInBookDir: Boolean = false,
+    val metadataInBookDir: Boolean = true,
 )
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
@@ -161,8 +161,8 @@ class SettingsRepository(private val context: Context) {
             textIndent = prefs[textIndentKey] ?: 2f,
             horizontalPadding = prefs[paddingKey] ?: 20,
             writingMode = enumOf(prefs[writingModeKey], ReaderWritingMode.HORIZONTAL),
-            metadataInBookDir = prefs[metaInBookDirKey] ?: false,
-            layout = enumOf(prefs[layoutKey], ReaderLayout.SCROLL),
+            metadataInBookDir = prefs[metaInBookDirKey] ?: true,
+            layout = enumOf(prefs[layoutKey], ReaderLayout.PAGED),
             letterSpacing = prefs[letterSpacingKey] ?: 0f,
             wordSpacing = prefs[wordSpacingKey] ?: 0f,
             justify = prefs[justifyKey] ?: false,
@@ -221,7 +221,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun metadataInBookDir(): Boolean =
-        context.settingsDataStore.data.map { it[metaInBookDirKey] ?: false }.first()
+        context.settingsDataStore.data.map { it[metaInBookDirKey] ?: true }.first()
 
     suspend fun setMetadataInBookDir(value: Boolean) {
         context.settingsDataStore.edit { it[metaInBookDirKey] = value }

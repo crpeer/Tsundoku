@@ -7,6 +7,7 @@ import app.tsundoku.reader.data.local.BookEntity
 import app.tsundoku.reader.data.local.ChapterEntity
 import app.tsundoku.reader.data.net.NetworkClient
 import app.tsundoku.reader.data.repo.LibraryRepository
+import app.tsundoku.reader.data.storage.BookLocation
 import app.tsundoku.reader.data.storage.BookStorage
 import app.tsundoku.reader.data.storage.MetadataSyncer
 import app.tsundoku.reader.domain.model.Book
@@ -46,19 +47,19 @@ class BookImporter(
     suspend fun importFile(file: File, name: String): Long = withContext(Dispatchers.IO) {
         val safeName = sanitize(name)
         val title = safeName.substringBeforeLast('.', safeName)
-        val folder = storage.bookFolder(title)
+        val location = storage.createBookFolder(title)
         val format = BookFormat.fromName(safeName)
-        val local = File(folder, "book.${safeName.substringAfterLast('.', "txt")}")
-        if (file.absolutePath != local.absolutePath) file.copyTo(local, overwrite = true)
+        val extension = safeName.substringAfterLast('.', "txt").lowercase()
         val bookId = try {
+            storage.writeBookFile(location, "book.$extension", file)
             when (format) {
-                BookFormat.EPUB -> importEpub(local, folder, title)
-                BookFormat.PDF -> importPdf(local, folder, title)
-                else -> importTxt(local, title)
+                BookFormat.EPUB -> importEpub(file, location, title)
+                BookFormat.PDF -> importPdf(file, location, title)
+                else -> importTxt(file, location.ref, title)
             }
         } catch (error: Throwable) {
             // 导入失败不留空书目录
-            folder.deleteRecursively()
+            storage.deleteFolder(location)
             throw error
         }
         syncer.sync(bookId)
@@ -78,32 +79,35 @@ class BookImporter(
             throw IOException("暂不支持该格式：$url")
         }
         val extension = if (format == BookFormat.EPUB) "epub" else "pdf"
-        val folder = storage.bookFolder(title)
+        val location = storage.createBookFolder(title)
+        val temp = File(context.cacheDir, "remote-${UUID.randomUUID()}.$extension")
         val bookId = try {
-            val local = File(folder, "book.$extension")
-            network.download(url, local, onProgress = onProgress)
+            network.download(url, temp, onProgress = onProgress)
+            storage.writeBookFile(location, "book.$extension", temp)
             if (format == BookFormat.EPUB) {
-                importEpub(local, folder, title)
+                importEpub(temp, location, title)
             } else {
-                importPdf(local, folder, title)
+                importPdf(temp, location, title)
             }
         } catch (error: Throwable) {
-            folder.deleteRecursively()
+            storage.deleteFolder(location)
             throw error
+        } finally {
+            temp.delete()
         }
         library.updateMeta(
             bookId = bookId,
             title = title.ifBlank { "未命名书籍" },
             author = author,
             coverUrl = coverUrl,
-            coverPath = File(folder, "cover.png").takeIf { it.exists() }?.absolutePath,
+            coverPath = storage.coverRef(location),
             description = null,
         )
         syncer.sync(bookId)
         bookId
     }
 
-    private suspend fun importTxt(file: File, title: String): Long {
+    private suspend fun importTxt(file: File, folderRef: String, title: String): Long {
         val now = System.currentTimeMillis()
         // 先建书，再边解析边分批写章节，避免把整本书的章节同时放进内存。
         val bookId = library.insertBook(
@@ -113,7 +117,7 @@ class BookImporter(
                 coverPath = null,
                 coverUrl = null,
                 sourceId = Book.LOCAL_SOURCE_ID,
-                url = file.absolutePath,
+                url = folderRef,
                 description = null,
                 format = BookFormat.TXT.name,
                 inLibrary = true,
@@ -151,11 +155,12 @@ class BookImporter(
         return bookId
     }
 
-    private suspend fun importEpub(file: File, folder: File, fallbackTitle: String): Long {
-        val pagesDir = File(folder, "pages")
+    private suspend fun importEpub(file: File, location: BookLocation, fallbackTitle: String): Long {
+        val workDir = storage.readerWorkDir(location)
+        val pagesDir = File(workDir, "pages")
         val result = EpubImporter().extract(file, pagesDir)
         if (result.chapters.isEmpty()) throw IOException("EPUB 中没有可读章节")
-        val cover = toCoverPng(folder, result.coverFile)
+        val cover = toCoverPng(location, result.coverFile)
         val now = System.currentTimeMillis()
         val chapters = result.chapters.mapIndexed { index, chapter ->
             ChapterEntity(
@@ -172,10 +177,10 @@ class BookImporter(
             book = BookEntity(
                 title = result.title.ifBlank { fallbackTitle.ifBlank { "未命名书籍" } },
                 author = result.author,
-                coverPath = cover?.absolutePath,
+                coverPath = cover,
                 coverUrl = null,
                 sourceId = Book.LOCAL_SOURCE_ID,
-                url = folder.absolutePath,
+                url = location.ref,
                 description = result.description,
                 format = BookFormat.EPUB.name,
                 inLibrary = true,
@@ -188,23 +193,24 @@ class BookImporter(
         )
     }
 
-    private suspend fun importPdf(file: File, folder: File, title: String): Long {
-        val coverTmp = File(folder, "cover-page.jpg")
+    private suspend fun importPdf(file: File, location: BookLocation, title: String): Long {
+        val coverTmp = File(context.cacheDir, "pdf-cover-${UUID.randomUUID()}.jpg")
         val info = PdfImporter.inspect(file, coverTmp)
         // 解析不出页数说明 PDF 已损坏或不是有效 PDF，不能当成导入成功。
         if (info.pageCount <= 0) {
             throw IOException("PDF 无法解析（可能已损坏或加密），已取消导入")
         }
-        val cover = toCoverPng(folder, coverTmp)
+        val cover = toCoverPng(location, coverTmp)
+        coverTmp.delete()
         val now = System.currentTimeMillis()
         return library.insertBook(
             book = BookEntity(
                 title = title.ifBlank { "未命名书籍" },
                 author = null,
-                coverPath = cover?.absolutePath,
+                coverPath = cover,
                 coverUrl = null,
                 sourceId = Book.LOCAL_SOURCE_ID,
-                url = file.absolutePath,
+                url = location.ref,
                 description = null,
                 format = BookFormat.PDF.name,
                 inLibrary = true,
@@ -218,20 +224,15 @@ class BookImporter(
     }
 
     /** 导入时拿到的封面统一转成 `<书目录>/cover.png`。 */
-    private fun toCoverPng(folder: File, source: File?): File? {
+    private fun toCoverPng(location: BookLocation, source: File?): String? {
         if (source == null || !source.exists()) return null
-        val target = source.inputStream().use { storage.writeCover(folder, it) }
-        if (target != null && source.absolutePath != target.absolutePath && source.parentFile == folder) {
-            source.delete()
-        }
-        return target ?: source
+        return source.inputStream().use { storage.writeCover(location, it) }
     }
 
     /** 用户手动换封面：写进 `<书目录>/cover.png`（远端书先建目录）。 */
-    suspend fun replaceCover(book: Book, uri: Uri): File? = withContext(Dispatchers.IO) {
-        val folder = storage.folderOf(book) ?: storage.bookFolder(book.title)
+    suspend fun replaceCover(book: Book, uri: Uri): String? = withContext(Dispatchers.IO) {
         context.contentResolver.openInputStream(uri)?.use { input ->
-            storage.writeCover(folder, input)
+            storage.writeCoverForBook(book, input)
         }
     }
 

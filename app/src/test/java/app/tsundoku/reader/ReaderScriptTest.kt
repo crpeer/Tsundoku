@@ -2,7 +2,10 @@ package app.tsundoku.reader
 
 import app.tsundoku.reader.ui.reader.ReaderScript
 import app.tsundoku.reader.ui.reader.sanitizeForScript
+import app.tsundoku.reader.data.prefs.ReaderLayout
+import app.tsundoku.reader.data.prefs.ReaderSettings
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -83,6 +86,26 @@ class ReaderScriptTest {
         assertFalse(paged.contains("function zone("))
         assertFalse(paged.contains("var ZONE"))
         assertFalse(paged.contains("intersectsNode"))
+    }
+
+    @Test
+    fun pagedTouchSuppressionPreventsDoubleTurnAndKeepsLongPressSelection() {
+        assertTrue(paged.contains("suppressClickUntil"))
+        assertTrue(paged.contains("current.longPress"))
+        assertTrue(paged.contains("touch.longPress"))
+        assertTrue(paged.contains("if (Date.now() < suppressClickUntil) return;"))
+    }
+
+    @Test
+    fun volumeTurnScrollsOneScreenBeforeChangingChapterInScrollMode() {
+        assertTrue(paged.contains("if (!PAGED) {"))
+        assertTrue(paged.contains("var before = pos();"))
+        assertTrue(paged.contains("(VERTICAL ? vw() : vh()) * 0.9"))
+    }
+
+    @Test
+    fun defaultReaderLayoutIsPaged() {
+        assertEquals(ReaderLayout.PAGED, ReaderSettings().layout)
     }
 
     @Test

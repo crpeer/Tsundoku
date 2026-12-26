@@ -18,6 +18,7 @@ import app.tsundoku.reader.data.source.SourceDiagnostics
 import app.tsundoku.reader.data.source.legado.LegadoImporter
 import app.tsundoku.reader.data.storage.BookStorage
 import app.tsundoku.reader.data.storage.MetadataSyncer
+import app.tsundoku.reader.data.storage.StorageMigrator
 import app.tsundoku.reader.domain.model.BookSourceInfo
 import app.tsundoku.reader.domain.model.RssConfig
 import app.tsundoku.reader.domain.model.SourceConfigs
@@ -75,6 +76,7 @@ class AppContainer(private val app: Application) {
     val storage = BookStorage(app)
     val annotations = AnnotationRepository(database.annotationDao(), database.bookmarkDao())
     val meta = MetadataSyncer(storage, library, settings, annotations)
+    val storageMigrator = StorageMigrator(storage, library, meta)
     val importer = BookImporter(app, library, network, storage, meta)
     val legadoImporter = LegadoImporter(database.sourceDao())
     val updates = UpdatesRepository(library, sources)

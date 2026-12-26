@@ -3,9 +3,14 @@ package app.tsundoku.reader.ui.reader
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuInflater
+import android.view.View
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.PopupMenu
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -106,6 +111,7 @@ import app.tsundoku.reader.data.prefs.ReaderSettings
 import app.tsundoku.reader.data.prefs.ReaderTheme
 import app.tsundoku.reader.data.prefs.ReaderWritingMode
 import app.tsundoku.reader.data.repo.ChapterTextSearch
+import app.tsundoku.reader.data.storage.BookStorage
 import app.tsundoku.reader.di.AppContainer
 import app.tsundoku.reader.domain.model.Book
 import app.tsundoku.reader.domain.model.BookFormat
@@ -715,6 +721,10 @@ fun ReaderScreen(
     var noteEditing by remember { mutableStateOf<AnnoItem?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+
+    LaunchedEffect(selection) {
+        if (selection == null) turnController.clearSelection?.invoke()
+    }
 
     LaunchedEffect(message) {
         message?.let {
@@ -1681,7 +1691,11 @@ private fun ChapterView(
 
         DisposableEffect(turnController) {
             turnController.turn = { forward -> doTurn(forward) }
-            onDispose { turnController.turn = null }
+            turnController.clearSelection = { webRef?.clearSelection() }
+            onDispose {
+                turnController.turn = null
+                turnController.clearSelection = null
+            }
         }
 
         // 正文 / 排版 / 视口任何一项变化才需要重新排版，普通重组（例如页码变化）不得重排。
@@ -1844,6 +1858,7 @@ private class TurnSnapshot(
 /** 让屏幕级控件（音量键、底部按钮）驱动翻页。 */
 private class ReaderTurnController {
     var turn: ((forward: Boolean) -> Unit)? = null
+    var clearSelection: (() -> Unit)? = null
 }
 
 /** 把任意文本编码成单引号 JS 字符串字面量。 */
@@ -1969,6 +1984,20 @@ private class ReaderWebView(context: android.content.Context) : WebView(context)
 
     init {
         runCatching { addJavascriptInterface(bridge, BRIDGE_NAME) }
+    }
+
+    /**
+     * WebView 自带的选字 ActionMode 会盖住 Compose 的批注工具条。返回一个不显示的
+     * ActionMode，让 WebView 仍保留选区手柄和 selectionchange，但屏幕上只展示应用自己的工具条。
+     */
+    override fun startActionMode(callback: ActionMode.Callback?, type: Int): ActionMode? {
+        if (callback == null) return null
+        return SuppressedActionMode(this, callback, type)
+    }
+
+    override fun startActionMode(callback: ActionMode.Callback?): ActionMode? {
+        if (callback == null) return null
+        return SuppressedActionMode(this, callback, ActionMode.TYPE_FLOATING)
     }
 
     /**
@@ -2200,6 +2229,43 @@ private class ReaderWebView(context: android.content.Context) : WebView(context)
     }
 }
 
+/** 只维持 WebView 选区状态、不渲染任何系统菜单的 ActionMode。 */
+private class SuppressedActionMode(
+    anchor: View,
+    private val callback: ActionMode.Callback,
+    type: Int,
+) : ActionMode() {
+    private val popup = PopupMenu(anchor.context, anchor)
+    private val inflater = MenuInflater(anchor.context)
+    private var finished = false
+
+    init {
+        setType(type)
+        callback.onCreateActionMode(this, popup.menu)
+    }
+
+    override fun finish() {
+        if (finished) return
+        finished = true
+        callback.onDestroyActionMode(this)
+    }
+
+    override fun getCustomView(): View? = null
+    override fun getMenu(): Menu = popup.menu
+    override fun getMenuInflater(): MenuInflater = inflater
+    override fun getSubtitle(): CharSequence? = null
+    override fun getTitle(): CharSequence? = null
+    override fun invalidate() {
+        if (!finished) callback.onPrepareActionMode(this, popup.menu)
+    }
+
+    override fun setCustomView(view: View?) = Unit
+    override fun setSubtitle(resId: Int) = Unit
+    override fun setSubtitle(subtitle: CharSequence?) = Unit
+    override fun setTitle(resId: Int) = Unit
+    override fun setTitle(title: CharSequence?) = Unit
+}
+
 private class PdfHolder(
     private val descriptor: ParcelFileDescriptor,
     val renderer: PdfRenderer,
@@ -2216,12 +2282,10 @@ private fun PdfBookView(
     initialPage: Int,
     onPageChanged: (Int) -> Unit,
 ) {
-    val holder = remember(book.id) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val holder = remember(book.id, book.url) {
         runCatching {
-            val descriptor = ParcelFileDescriptor.open(
-                File(book.url),
-                ParcelFileDescriptor.MODE_READ_ONLY,
-            )
+            val descriptor = BookStorage(context.applicationContext).openBookDescriptor(book)
             PdfHolder(descriptor, PdfRenderer(descriptor))
         }.getOrNull()
     }

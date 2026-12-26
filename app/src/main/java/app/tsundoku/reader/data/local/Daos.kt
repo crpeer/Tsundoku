@@ -58,6 +58,9 @@ interface BookDao {
     @Query("UPDATE books SET inLibrary = :inLibrary WHERE id = :id")
     suspend fun setInLibrary(id: Long, inLibrary: Boolean)
 
+    @Query("UPDATE books SET url = :url, coverPath = :coverPath, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateStorageLocation(id: Long, url: String, coverPath: String?, updatedAt: Long)
+
     @Query(
         """
         UPDATE books SET

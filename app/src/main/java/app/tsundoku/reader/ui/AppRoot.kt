@@ -315,7 +315,10 @@ fun AppRoot(
             }
 
             composable(Routes.ADD_SOURCE) {
-                AddSourceScreen(onBack = { navController.popBackStack() })
+                AddSourceScreen(
+                    onBack = { navController.popBackStack() },
+                    onImportLegado = { navController.navigate(Routes.IMPORT_LEGADO) },
+                )
             }
         }
     }
