@@ -86,7 +86,9 @@ class AppContainer(private val app: Application) {
         bookmarkDao = database.bookmarkDao(),
         transaction = { block -> database.withTransaction { block() } },
     )
-    val sources = SourceManager(database.sourceDao(), network) { RhinoLegadoJs(network) }
+    val sources = SourceManager(database.sourceDao(), network) { sourceNetwork ->
+        RhinoLegadoJs(sourceNetwork)
+    }
     val settings = SettingsRepository(app)
     val updateHistory = UpdatesHistoryStore(app)
     val storage = BookStorage(app)
