@@ -539,7 +539,7 @@ class LegadoSource(
         }
         return try {
             Pattern.compile(pattern).matcher(html).replaceAll(replacement)
-        } catch (error: IllegalArgumentException) {
+        } catch (error: RuntimeException) {
             throw SourceException("书源正文正则无效或使用了暂不支持的语法：${error.message}", error)
         }
     }
