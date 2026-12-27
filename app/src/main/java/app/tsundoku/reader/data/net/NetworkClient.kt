@@ -86,8 +86,17 @@ class NetworkClient(
                 first >= 224
         }
         if (address is Inet6Address) {
+            // IPv4-mapped IPv6 can otherwise disguise loopback/private IPv4 targets.
+            val mappedIpv4 = bytes.take(10).all { it == 0.toByte() } &&
+                bytes[10] == 0xff.toByte() && bytes[11] == 0xff.toByte()
+            if (mappedIpv4) {
+                return isNonPublicAddress(InetAddress.getByAddress(bytes.copyOfRange(12, 16)))
+            }
             val first = bytes[0].toInt() and 0xff
-            return (first and 0xfe) == 0xfc // IPv6 unique-local fc00::/7
+            val second = bytes[1].toInt() and 0xff
+            val documentationAddress = first == 0x20 && second == 0x01 &&
+                bytes[2] == 0x0d.toByte() && bytes[3] == 0xb8.toByte()
+            return (first and 0xfe) == 0xfc || documentationAddress // ULA / RFC 3849
         }
         return false
     }
