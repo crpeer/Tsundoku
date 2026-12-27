@@ -309,6 +309,12 @@ class ReaderViewModel(
         if (total == 0) return
         val clamped = target.coerceIn(0, total - 1)
         if (clamped == _index.value) return
+        // Flush the previous chapter before changing the index. The debounced job
+        // captures its chapter index, so cancelling it without a flush loses progress.
+        val previousIndex = _index.value
+        val previousOffset = currentOffset
+        saveJob?.cancel()
+        viewModelScope.launch { persistPosition(previousIndex, previousOffset) }
         _index.value = clamped
         loadChapter(clamped)
     }
@@ -356,6 +362,9 @@ class ReaderViewModel(
 
     /** 退出阅读器时立即落盘（不等防抖）。 */
     suspend fun flushPosition() {
+        // PDF pages are persisted by savePdfPage(); currentOffset belongs to the
+        // HTML reader and would otherwise overwrite the PDF page index with zero.
+        if (book.value?.format == BookFormat.PDF) return
         saveJob?.cancel()
         persistPosition(_index.value, currentOffset)
         container.meta.sync(bookId)
@@ -381,6 +390,8 @@ class ReaderViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        // PDF page progress is saved explicitly; never flush the HTML offset here.
+        if (book.value?.format == BookFormat.PDF) return
         // viewModelScope 已经在取消，用应用级作用域保证最后一次写入。
         val chapterIndex = _index.value
         val offset = currentOffset
