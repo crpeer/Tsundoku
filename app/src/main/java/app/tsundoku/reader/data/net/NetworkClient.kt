@@ -54,10 +54,10 @@ class NetworkClient(
 
     /** Creates a client whose CookieJar reads and writes only this source's partition. */
     fun forSource(sourceId: Long, configuredBaseUrl: String? = null): NetworkClient {
-        val trustedHost = runCatching {
+        val configuredHost = runCatching {
             configuredBaseUrl?.toHttpUrlOrNull()?.host?.lowercase()
         }.getOrNull()
-        return NetworkClient(minHostIntervalMs, cookieJar, sourceId, trustedHost, hostGates)
+        return NetworkClient(minHostIntervalMs, cookieJar, sourceId, configuredHost, hostGates)
     }
 
     private val sourceDns = object : Dns {
