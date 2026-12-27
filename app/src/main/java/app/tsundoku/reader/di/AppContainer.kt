@@ -32,6 +32,7 @@ import app.tsundoku.reader.domain.model.SourceType
 import kotlinx.serialization.encodeToString
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -81,12 +82,13 @@ class AppContainer(private val app: Application) {
     // cannot overwrite a newer chapter/page selection for the same book.
     private val readerProgressGenerations = ConcurrentHashMap<Long, AtomicLong>()
     private val readerProgressMutexes = ConcurrentHashMap<Long, Mutex>()
+    private val readerProgressJobs = ConcurrentHashMap<Long, Job>()
 
     fun persistReaderProgress(bookId: Long, chapterIndex: Int, offset: Int = 0) {
         val generation = readerProgressGenerations
             .computeIfAbsent(bookId) { AtomicLong() }
             .incrementAndGet()
-        appScope.launch {
+        readerProgressJobs[bookId] = appScope.launch {
             val mutex = readerProgressMutexes.computeIfAbsent(bookId) { Mutex() }
             mutex.withLock {
                 val latest = readerProgressGenerations[bookId]?.get()
@@ -95,6 +97,10 @@ class AppContainer(private val app: Application) {
                 }
             }
         }
+    }
+
+    suspend fun awaitReaderProgress(bookId: Long) {
+        readerProgressJobs[bookId]?.join()
     }
 
     val library = LibraryRepository(
