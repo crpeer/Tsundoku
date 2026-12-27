@@ -214,7 +214,10 @@ class EpubImporter {
     private fun resolveInside(root: File, href: String): File = resolveInside(root, "", href)
 
     private fun resolveInside(root: File, baseDir: String, href: String): File {
-        val clean = URLDecoder.decode(href.substringBefore('#'), "UTF-8")
+        // URLDecoder implements form decoding and turns literal '+' into a space.
+        // EPUB href values are URI paths, where '+' is an ordinary filename character.
+        val encodedPath = href.substringBefore('#').replace("+", "%2B")
+        val clean = URLDecoder.decode(encodedPath, "UTF-8")
         val rootPath: Path = root.canonicalFile.toPath()
         val candidate = rootPath.resolve(baseDir).resolve(clean).normalize()
         if (!candidate.startsWith(rootPath)) throw IOException("非法的 EPUB 路径：$href")
