@@ -61,7 +61,7 @@ class BackupService(
             }.toMap(),
         )
         for (bookId in restoredBookIds.values) {
-            meta.sync(bookId)
+            meta.syncAfterCommit(bookId)
         }
         payload.toSummary()
     }
