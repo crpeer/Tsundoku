@@ -33,7 +33,12 @@ import kotlinx.serialization.encodeToString
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 手写依赖容器。比 Hilt/Koin 更轻，编译更快，也更容易看懂。
@@ -71,6 +76,26 @@ class AppContainer(private val app: Application) {
 
     /** 应用级作用域：ViewModel 被销毁后仍能完成最后一次落盘。 */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // Shared across reader ViewModels so delayed writes from a previous screen
+    // cannot overwrite a newer chapter/page selection for the same book.
+    private val readerProgressGenerations = ConcurrentHashMap<Long, AtomicLong>()
+    private val readerProgressMutexes = ConcurrentHashMap<Long, Mutex>()
+
+    fun persistReaderProgress(bookId: Long, chapterIndex: Int, offset: Int = 0) {
+        val generation = readerProgressGenerations
+            .computeIfAbsent(bookId) { AtomicLong() }
+            .incrementAndGet()
+        appScope.launch {
+            val mutex = readerProgressMutexes.computeIfAbsent(bookId) { Mutex() }
+            mutex.withLock {
+                val latest = readerProgressGenerations[bookId]?.get()
+                if (latest == generation) {
+                    library.updateProgress(bookId, chapterIndex, offset)
+                }
+            }
+        }
+    }
 
     val library = LibraryRepository(
         bookDao = database.bookDao(),
