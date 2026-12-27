@@ -388,6 +388,9 @@ class LegadoSource(
             fetch = { url -> fetchHtml(url).first },
             parse = { html, url -> parseContentPage(html, url, rule) },
         )
+        if (result.truncated) {
+            throw SourceException(result.errors.firstOrNull() ?: "正文分页未完整加载，已停止缓存")
+        }
         val html = applyReplaceRegex(rule.replaceRegex, result.html)
         if (html.isBlank()) {
             throw SourceException(result.errors.firstOrNull() ?: "正文为空")
