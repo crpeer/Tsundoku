@@ -111,7 +111,8 @@ class BackupService(
                         // EPUB chapter content stores an extracted absolute path.
                         // Never restore a stale path as if it were chapter HTML.
                         content = chapter.content?.takeIf { content ->
-                            !looksLikeLocalPath(content) || localFileExists(content)
+                            !book.format.equals("EPUB", ignoreCase = true) ||
+                                !looksLikeLocalPath(content) || localFileExists(content)
                         },
                         read = chapter.read,
                         updatedAt = chapter.updatedAt,
@@ -247,20 +248,26 @@ class BackupService(
             existingBooks.removeAll { it.id == bookId }
             existingBooks += entity.copy(id = bookId)
 
+            val existingChapters = if (match != null) chapterDao.getChapters(bookId) else emptyList()
+            val existingChapterByUrl = existingChapters.associateBy { it.url }
             chapterDao.deleteForBook(bookId)
             chapterDao.insertAll(
                 backup.chapters.map { chapter ->
+                    val backupContent = chapter.content?.takeIf { value ->
+                        !backup.format.equals("EPUB", ignoreCase = true) ||
+                            !looksLikeLocalPath(value) || localFileExists(value)
+                    }
+                    val existingContent = existingChapterByUrl[chapter.url]?.content?.takeIf { value ->
+                        !looksLikeLocalPath(value) || localFileExists(value)
+                    }
                     ChapterEntity(
                         bookId = bookId,
                         idx = chapter.idx,
                         title = chapter.title,
                         url = chapter.url,
-                        content = chapter.content?.takeIf { value ->
-                            // EPUB chapter content is an extracted absolute file path.
-                            // A path that existed on the backup device may not exist here.
-                            !backup.format.equals("EPUB", ignoreCase = true) ||
-                                !looksLikeLocalPath(value) || localFileExists(value)
-                        },
+                        // Prefer the backup cache when valid; otherwise retain a valid
+                        // chapter file already present on this device before replacing rows.
+                        content = backupContent ?: existingContent,
                         read = chapter.read,
                         updatedAt = chapter.updatedAt,
                     )
