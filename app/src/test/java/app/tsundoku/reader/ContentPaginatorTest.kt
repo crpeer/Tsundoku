@@ -122,7 +122,9 @@ class ContentPaginatorTest {
                 page("ok", if (url.endsWith("1.html")) "https://s.com/2.html" else null)
             },
         )
-        assertEquals(1, requested)
+        // The second response must be fetched before its actual byte size can be checked.
+        assertEquals(2, requested)
+        assertEquals(1, result.pages)
         assertTrue(result.truncated)
         assertTrue(result.errors.any { it.contains("上限") })
     }
