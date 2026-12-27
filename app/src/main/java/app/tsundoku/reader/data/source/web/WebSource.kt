@@ -110,7 +110,7 @@ class WebSource(
             fetch = { url -> network.get(url, config.headers) },
             parse = { html, url -> parseContentPage(html, url, rule) },
         )
-        if (result.truncated) {
+        if (result.truncated || result.errors.isNotEmpty()) {
             throw SourceException(result.errors.firstOrNull() ?: "正文分页未完整加载，已停止缓存")
         }
         if (result.html.isBlank()) {
