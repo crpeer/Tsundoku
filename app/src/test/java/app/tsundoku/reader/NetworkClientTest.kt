@@ -100,23 +100,30 @@ class NetworkClientTest {
     }
 
     @Test
-    fun sourceClientBlocksPrivateNetworkTargetsUnlessConfiguredOriginIsTrusted() = runBlocking {
+    fun sourceClientBlocksPrivateNetworkTargetsEvenWhenConfiguredAsOrigin() = runBlocking {
         val server = MockWebServer()
         server.start()
         try {
             val url = server.url("/private").toString()
-            val blocked = NetworkClient(minHostIntervalMs = 0).forSource(301L)
+            val unconfigured = NetworkClient(minHostIntervalMs = 0).forSource(301L)
             try {
-                blocked.get(url, retries = 0)
+                unconfigured.get(url, retries = 0)
                 fail("Expected private target to be blocked")
             } catch (error: IOException) {
                 assertTrue(error.message.orEmpty().contains("本地或保留地址"))
             }
 
-            server.enqueue(MockResponse().setBody("trusted"))
-            val trusted = NetworkClient(minHostIntervalMs = 0)
+            // A source must not grant itself LAN access simply by configuring a
+            // loopback/private URL as its own origin.
+            val configuredAsPrivateOrigin = NetworkClient(minHostIntervalMs = 0)
                 .forSource(302L, server.url("/").toString())
-            assertEquals("trusted", trusted.get(url, retries = 0))
+            try {
+                configuredAsPrivateOrigin.get(url, retries = 0)
+                fail("Expected configured private origin to remain blocked")
+            } catch (error: IOException) {
+                assertTrue(error.message.orEmpty().contains("本地或保留地址"))
+            }
+            assertEquals(0, server.requestCount)
         } finally {
             server.shutdown()
         }
