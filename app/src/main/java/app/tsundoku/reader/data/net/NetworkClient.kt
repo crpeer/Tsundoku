@@ -51,6 +51,12 @@ class NetworkClient(
         .cookieJar(cookieJar)
         .build()
 
+    // Used for cross-host JavaScript bridge requests: redirects must not expose
+    // cookies belonging to unrelated sites in the shared application jar.
+    private val cookieIsolatedClient = client.newBuilder()
+        .cookieJar(CookieJar.NO_COOKIES)
+        .build()
+
     suspend fun get(
         url: String,
         headers: Map<String, String> = emptyMap(),
@@ -77,9 +83,10 @@ class NetworkClient(
         headers: Map<String, String> = emptyMap(),
         body: String? = null,
         charset: String? = null,
+        includeCookies: Boolean = true,
     ): String {
         val request = buildRequest(url, method, headers, body)
-        val call = client.newCall(request)
+        val call = (if (includeCookies) client else cookieIsolatedClient).newCall(request)
         call.timeout().timeout(8, TimeUnit.SECONDS)
         call.execute().use { response ->
             if (!response.isSuccessful) throw HttpStatusException(response.code, url)
