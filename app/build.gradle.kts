@@ -42,8 +42,8 @@ android {
         applicationId = "app.tsundoku.reader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.3.0-dev.4"
+        versionCode = 7
+        versionName = "0.3.0-dev.5"
     }
 
     signingConfigs {
