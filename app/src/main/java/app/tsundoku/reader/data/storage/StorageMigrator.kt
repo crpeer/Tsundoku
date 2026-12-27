@@ -3,6 +3,7 @@ package app.tsundoku.reader.data.storage
 import android.net.Uri
 import app.tsundoku.reader.data.repo.LibraryRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 /**
@@ -45,7 +46,11 @@ class StorageMigrator(
                 } catch (error: Throwable) {
                     if (databaseUpdateAttempted) {
                         val rolledBack = runCatching {
-                            library.updateStorageLocation(book.id, source.ref, book.coverPath)
+                            withContext(NonCancellable) {
+                                // Restore the exact original DB URL (which may be a
+                                // legacy file URL), not the storage abstraction's parent ref.
+                                library.updateStorageLocation(book.id, book.url, book.coverPath)
+                            }
                         }.isSuccess
                         if (rolledBack) {
                             storage.deleteFolder(dest)
