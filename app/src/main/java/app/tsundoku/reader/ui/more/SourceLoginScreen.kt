@@ -58,6 +58,8 @@ class SourceLoginViewModel(
     private val sourceId: Long,
 ) : ViewModel() {
 
+    private val sourceNetwork = container.network.forSource(sourceId)
+
     data class State(
         val loading: Boolean = true,
         val sourceName: String = "",
@@ -92,7 +94,7 @@ class SourceLoginViewModel(
                     sourceName = info.name,
                     url = page.url,
                     headers = page.headers,
-                    cookieCount = container.network.cookiesFor(page.url).size,
+                    cookieCount = sourceNetwork.cookiesFor(page.url).size,
                 )
             }
         }
@@ -109,19 +111,19 @@ class SourceLoginViewModel(
         _state.update {
             it.copy(
                 url = normalized,
-                cookieCount = container.network.cookiesFor(normalized).size,
+                cookieCount = sourceNetwork.cookiesFor(normalized).size,
             )
         }
     }
 
     fun onPageCookies(url: String, cookieHeader: String) {
-        if (cookieHeader.isNotBlank()) container.network.importCookies(url, cookieHeader)
-        val count = container.network.cookiesFor(url).size
+        if (cookieHeader.isNotBlank()) sourceNetwork.importCookies(url, cookieHeader)
+        val count = sourceNetwork.cookiesFor(url).size
         _state.update { it.copy(cookieCount = count) }
     }
 
     fun clearCookies() {
-        container.network.clearCookies()
+        sourceNetwork.clearCookies()
         _state.update { it.copy(cookieCount = 0) }
     }
 }
