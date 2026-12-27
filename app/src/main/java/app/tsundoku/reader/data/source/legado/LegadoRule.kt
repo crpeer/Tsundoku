@@ -2,6 +2,7 @@ package app.tsundoku.reader.data.source.legado
 
 import app.tsundoku.reader.data.source.web.RuleParser
 import org.jsoup.nodes.Element
+import com.google.re2j.Pattern
 
 /**
  * Legado（阅读 3.0）规则翻译。
@@ -421,6 +422,21 @@ object LegadoRule {
 
     private fun applyRegex(raw: String, pattern: String, replacement: String): String {
         if (pattern.isEmpty()) return raw
-        return runCatching { Regex(pattern).replace(raw, replacement) }.getOrDefault(raw)
+        require(pattern.length <= MAX_REGEX_PATTERN_CHARS) {
+            "书源正则规则过长（上限 $MAX_REGEX_PATTERN_CHARS 字符）"
+        }
+        require(raw.length <= MAX_REGEX_INPUT_CHARS) {
+            "书源正则处理内容过大（上限 $MAX_REGEX_INPUT_CHARS 字符）"
+        }
+        // RE2/J guarantees linear-time matching and intentionally rejects constructs
+        // such as look-behind/backreferences that cannot be evaluated safely.
+        return try {
+            Pattern.compile(pattern).matcher(raw).replaceAll(replacement)
+        } catch (error: IllegalArgumentException) {
+            throw IllegalArgumentException("书源正则无效或使用了暂不支持的语法：${error.message}", error)
+        }
     }
+
+    private const val MAX_REGEX_PATTERN_CHARS = 4_096
+    private const val MAX_REGEX_INPUT_CHARS = 16 * 1024 * 1024
 }
