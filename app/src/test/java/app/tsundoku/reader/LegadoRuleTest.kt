@@ -3,6 +3,7 @@ package app.tsundoku.reader
 import app.tsundoku.reader.data.net.NetworkClient
 import app.tsundoku.reader.data.source.legado.LegadoRule
 import app.tsundoku.reader.data.source.legado.LegadoSource
+import app.tsundoku.reader.data.source.SourceException
 import app.tsundoku.reader.domain.model.BookSourceInfo
 import app.tsundoku.reader.domain.model.LegadoBookInfoRule
 import app.tsundoku.reader.domain.model.LegadoContentRule
@@ -12,6 +13,7 @@ import app.tsundoku.reader.domain.model.LegadoSourceConfig
 import app.tsundoku.reader.domain.model.LegadoTocRule
 import app.tsundoku.reader.domain.model.SourceType
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.jsoup.Jsoup
@@ -22,6 +24,33 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class LegadoRuleTest {
+
+    @Test
+    fun nonNovelLegadoSourceIsExplicitlyRejected() = runBlocking {
+        val config = LegadoSourceConfig(
+            name = "漫画源",
+            baseUrl = "https://example.com",
+            sourceType = 1,
+        )
+        val info = BookSourceInfo(
+            id = 42,
+            name = "漫画源",
+            type = SourceType.LEGADO,
+            lang = "zh",
+            enabled = false,
+            config = app.tsundoku.reader.domain.model.SourceConfigs.json.encodeToString(config),
+            iconUrl = null,
+            addedAt = 0L,
+        )
+        val source = LegadoSource(info, config, NetworkClient(minHostIntervalMs = 0))
+        assertTrue(!source.supportsSearch)
+        try {
+            source.search("test", 1)
+            fail("Expected unsupported source type to be rejected")
+        } catch (error: SourceException) {
+            assertTrue(error.message.orEmpty().contains("只支持小说"))
+        }
+    }
 
     @Test
     fun regexUsesLinearTimeEngineAndRejectsUnsupportedLookbehind() {
