@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.withTransaction
 import app.tsundoku.reader.data.import.BookImporter
 import app.tsundoku.reader.data.backup.BackupService
+import app.tsundoku.reader.data.cache.ChapterCacheManager
 import app.tsundoku.reader.data.local.AppDatabase
 import app.tsundoku.reader.data.local.DatabaseBackups
 import app.tsundoku.reader.data.local.DatabaseMigrations
@@ -85,6 +86,7 @@ class AppContainer(private val app: Application) {
         transaction = { block -> database.withTransaction { block() } },
     )
     val sources = SourceManager(database.sourceDao(), network) { RhinoLegadoJs(network) }
+    val cache = ChapterCacheManager(library, sources, appScope)
     val settings = SettingsRepository(app)
     val updateHistory = UpdatesHistoryStore(app)
     val storage = BookStorage(app)

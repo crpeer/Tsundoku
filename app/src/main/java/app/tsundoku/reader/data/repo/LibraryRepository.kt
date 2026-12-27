@@ -6,9 +6,12 @@ import app.tsundoku.reader.data.local.ChapterDao
 import app.tsundoku.reader.data.local.ChapterEntity
 import app.tsundoku.reader.data.local.ChapterSearchRow
 import app.tsundoku.reader.data.local.toModel
+import app.tsundoku.reader.data.local.toSummary
 import app.tsundoku.reader.domain.model.Book
+import app.tsundoku.reader.domain.model.BookCacheSummary
 import app.tsundoku.reader.domain.model.Chapter
 import app.tsundoku.reader.domain.model.ChapterItem
+import app.tsundoku.reader.domain.model.ChapterSummary
 import app.tsundoku.reader.domain.model.ReadingStatus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -33,8 +36,15 @@ class LibraryRepository(
     suspend fun searchChapters(bookId: Long, query: String): List<ChapterSearchRow> =
         chapterDao.search(bookId, query)
 
-    fun chapters(bookId: Long): Flow<List<Chapter>> =
-        chapterDao.observeChapters(bookId).map { list -> list.map { it.toModel() } }
+    /** 章节列表与缓存进度使用的轻量流，不会随每次缓存写入重新加载全部正文。 */
+    fun chapterSummaries(bookId: Long): Flow<List<ChapterSummary>> =
+        chapterDao.observeHeaders(bookId).map { list -> list.map { it.toSummary() } }
+
+    suspend fun chapterSummariesOnce(bookId: Long): List<ChapterSummary> =
+        chapterDao.getHeaders(bookId).map { it.toSummary() }
+
+    fun cacheSummaries(): Flow<List<BookCacheSummary>> =
+        bookDao.observeCacheSummaries().map { list -> list.map { it.toModel() } }
 
     suspend fun bookOnce(id: Long): Book? = bookDao.getBook(id)?.toModel()
 
@@ -107,6 +117,10 @@ class LibraryRepository(
 
     suspend fun cacheContent(bookId: Long, chapterIndex: Int, html: String) =
         chapterDao.updateContent(bookId, chapterIndex, html)
+
+    suspend fun clearCachedContent(bookId: Long) = chapterDao.clearContentForBook(bookId)
+
+    suspend fun cachedChapterCount(bookId: Long): Int = chapterDao.cachedCount(bookId)
 
     suspend fun setInLibrary(bookId: Long, inLibrary: Boolean) =
         bookDao.setInLibrary(bookId, inLibrary)

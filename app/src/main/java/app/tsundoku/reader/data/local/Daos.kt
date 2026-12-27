@@ -52,6 +52,22 @@ interface BookDao {
     )
     suspend fun getLibrary(): List<BookWithStats>
 
+    @Query(
+        """
+        SELECT b.id AS bookId,
+            b.title AS title,
+            COUNT(c.id) AS totalChapters,
+            CAST(COALESCE(SUM(CASE WHEN c.content IS NOT NULL AND c.content != '' THEN 1 ELSE 0 END), 0) AS INTEGER) AS cachedChapters
+        FROM books b
+        LEFT JOIN chapters c ON c.bookId = b.id
+        WHERE b.inLibrary = 1 AND b.sourceId != 0
+        GROUP BY b.id
+        HAVING COUNT(c.id) > 0
+        ORDER BY COALESCE(b.lastReadAt, 0) DESC, b.updatedAt DESC
+        """,
+    )
+    fun observeCacheSummaries(): Flow<List<BookCacheSummaryRow>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(book: BookEntity): Long
 
@@ -149,8 +165,26 @@ interface ChapterDao {
     @Query("SELECT * FROM chapters WHERE bookId = :bookId ORDER BY idx ASC")
     fun observeChapters(bookId: Long): Flow<List<ChapterEntity>>
 
+    @Query(
+        """
+        SELECT id, bookId, idx, title, url, read,
+            CASE WHEN content IS NOT NULL AND content != '' THEN 1 ELSE 0 END AS hasContent
+        FROM chapters WHERE bookId = :bookId ORDER BY idx ASC
+        """,
+    )
+    fun observeHeaders(bookId: Long): Flow<List<ChapterHeader>>
+
     @Query("SELECT * FROM chapters WHERE bookId = :bookId ORDER BY idx ASC")
     suspend fun getChapters(bookId: Long): List<ChapterEntity>
+
+    @Query(
+        """
+        SELECT id, bookId, idx, title, url, read,
+            CASE WHEN content IS NOT NULL AND content != '' THEN 1 ELSE 0 END AS hasContent
+        FROM chapters WHERE bookId = :bookId ORDER BY idx ASC
+        """,
+    )
+    suspend fun getHeaders(bookId: Long): List<ChapterHeader>
 
     @Query("SELECT * FROM chapters WHERE bookId = :bookId AND idx = :index LIMIT 1")
     suspend fun getChapter(bookId: Long, index: Int): ChapterEntity?
@@ -165,7 +199,13 @@ interface ChapterDao {
     suspend fun setRead(bookId: Long, index: Int, read: Boolean)
 
     @Query("UPDATE chapters SET content = :content WHERE bookId = :bookId AND idx = :index")
-    suspend fun updateContent(bookId: Long, index: Int, content: String)
+    suspend fun updateContent(bookId: Long, index: Int, content: String): Int
+
+    @Query("UPDATE chapters SET content = NULL WHERE bookId = :bookId")
+    suspend fun clearContentForBook(bookId: Long)
+
+    @Query("SELECT COUNT(*) FROM chapters WHERE bookId = :bookId AND content IS NOT NULL AND content != ''")
+    suspend fun cachedCount(bookId: Long): Int
 
     @Query("DELETE FROM chapters WHERE bookId = :bookId AND idx >= :fromIndex")
     suspend fun deleteFrom(bookId: Long, fromIndex: Int)

@@ -29,6 +29,8 @@ Read local EPUB, TXT and PDF files, or aggregate web sources, OPDS catalogs, RSS
 - Categories, tags and reading status, with sorting by recent reading / title / author / progress and filtering
 - Edit title, author, description, category, tags and manual reading status
 - Import local EPUB / TXT / PDF files, or open them directly from a file manager with “Open with Tsundoku”
+- Download EPUB / TXT / PDF files from direct HTTP(S) links, detecting redirects, filenames and actual formats while rejecting ordinary web pages
+- Batch offline caching for online chapters, with progress, cancellation, retry of failed chapters and per-book / global cleanup
 - Book details, custom cover replacement, removal from library and optional `meta.json` retention
 - Source switching on book details: searches other sources by title, keeps reading progress and maps chapters, annotations and bookmarks where possible
 
@@ -228,7 +230,8 @@ Placeholders: `{{query}}` (URL-encoded) and `{{page}}`.
 - [x] Per-book reader setting overrides
 - [x] Change source on the book-details page
 - [x] Sandboxed Rhino JS rules, in-app WebView login and persistent cookies
-- [ ] Batch chapter downloads and offline cache management
+- [x] Batch chapter downloads and offline cache management (progress, cancellation, cleanup and per-book / global management)
+- [x] Download and import EPUB / TXT / PDF from direct URLs
 - [ ] Vertical-writing multi-column pagination
 - [ ] TTS and read-aloud playback
 - [ ] OPDS OpenSearch auto-discovery

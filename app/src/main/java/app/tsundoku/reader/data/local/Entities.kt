@@ -57,6 +57,25 @@ data class ChapterEntity(
     val updatedAt: Long,
 )
 
+/** 章节列表/缓存管理用的轻量投影，不读取可能很大的正文 HTML。 */
+data class ChapterHeader(
+    val id: Long,
+    val bookId: Long,
+    val idx: Int,
+    val title: String,
+    val url: String,
+    val read: Boolean,
+    val hasContent: Boolean,
+)
+
+/** 缓存管理总览的一行：在线书籍 + 章节/已缓存数量。 */
+data class BookCacheSummaryRow(
+    val bookId: Long,
+    val title: String,
+    val totalChapters: Int,
+    val cachedChapters: Int,
+)
+
 @Entity(tableName = "sources")
 data class SourceEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,

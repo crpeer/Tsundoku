@@ -3,7 +3,9 @@ package app.tsundoku.reader.data.local
 import app.tsundoku.reader.domain.model.Book
 import app.tsundoku.reader.domain.model.BookFormat
 import app.tsundoku.reader.domain.model.BookSourceInfo
+import app.tsundoku.reader.domain.model.BookCacheSummary
 import app.tsundoku.reader.domain.model.Chapter
+import app.tsundoku.reader.domain.model.ChapterSummary
 import app.tsundoku.reader.domain.model.ReadingStatus
 import app.tsundoku.reader.domain.model.SourceType
 
@@ -40,6 +42,22 @@ fun ChapterEntity.toModel(): Chapter = Chapter(
     url = url,
     content = content,
     read = read,
+)
+
+fun ChapterHeader.toSummary(): ChapterSummary = ChapterSummary(
+    id = id,
+    index = idx,
+    title = title,
+    url = url,
+    cached = hasContent,
+    read = read,
+)
+
+fun BookCacheSummaryRow.toModel(): BookCacheSummary = BookCacheSummary(
+    bookId = bookId,
+    title = title,
+    totalChapters = totalChapters,
+    cachedChapters = cachedChapters,
 )
 
 fun SourceEntity.toModel(): BookSourceInfo = BookSourceInfo(

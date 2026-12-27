@@ -220,6 +220,8 @@ fun MoreScreen(
     onManageSources: () -> Unit,
     onOpenLibrary: () -> Unit,
     onImportLegado: () -> Unit,
+    onImportUrl: () -> Unit,
+    onManageCache: () -> Unit,
 ) {
     val viewModel = appViewModel { MoreViewModel(it) }
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -294,6 +296,24 @@ fun MoreScreen(
                             ),
                         )
                     },
+                )
+            }
+
+            item {
+                ListItem(
+                    leadingContent = { Icon(Icons.Outlined.Link, contentDescription = null) },
+                    headlineContent = { Text("从网址导入书籍") },
+                    supportingContent = { Text("下载 EPUB / TXT / PDF 文件直链") },
+                    modifier = Modifier.clickable(onClick = onImportUrl),
+                )
+            }
+
+            item {
+                ListItem(
+                    leadingContent = { Icon(Icons.Outlined.FileDownload, contentDescription = null) },
+                    headlineContent = { Text("离线缓存") },
+                    supportingContent = { Text("批量缓存在线章节、查看进度和清理缓存") },
+                    modifier = Modifier.clickable(onClick = onManageCache),
                 )
             }
 
