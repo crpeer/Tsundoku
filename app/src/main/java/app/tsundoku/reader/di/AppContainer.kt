@@ -31,6 +31,7 @@ import app.tsundoku.reader.domain.model.SourceConfigs
 import app.tsundoku.reader.domain.model.SourceType
 import kotlinx.serialization.encodeToString
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -83,24 +84,35 @@ class AppContainer(private val app: Application) {
     private val readerProgressGenerations = ConcurrentHashMap<Long, AtomicLong>()
     private val readerProgressMutexes = ConcurrentHashMap<Long, Mutex>()
     private val readerProgressJobs = ConcurrentHashMap<Long, Job>()
+    private val readerProgressLock = Any()
 
     fun persistReaderProgress(bookId: Long, chapterIndex: Int, offset: Int = 0) {
-        val generation = readerProgressGenerations
-            .computeIfAbsent(bookId) { AtomicLong() }
-            .incrementAndGet()
-        readerProgressJobs[bookId] = appScope.launch {
-            val mutex = readerProgressMutexes.computeIfAbsent(bookId) { Mutex() }
-            mutex.withLock {
-                val latest = readerProgressGenerations[bookId]?.get()
-                if (latest == generation) {
-                    library.updateProgress(bookId, chapterIndex, offset)
+        synchronized(readerProgressLock) {
+            val generation = readerProgressGenerations
+                .computeIfAbsent(bookId) { AtomicLong() }
+                .incrementAndGet()
+            // Register before starting: otherwise a fast coroutine can complete,
+            // or a concurrent caller can replace the job, before the map is updated.
+            val job = appScope.launch(start = CoroutineStart.LAZY) {
+                val mutex = readerProgressMutexes.computeIfAbsent(bookId) { Mutex() }
+                mutex.withLock {
+                    if (readerProgressGenerations[bookId]?.get() == generation) {
+                        library.updateProgress(bookId, chapterIndex, offset)
+                    }
                 }
             }
+            readerProgressJobs[bookId] = job
+            job.start()
         }
     }
 
     suspend fun awaitReaderProgress(bookId: Long) {
-        readerProgressJobs[bookId]?.join()
+        while (true) {
+            val job = synchronized(readerProgressLock) { readerProgressJobs[bookId] } ?: return
+            job.join()
+            val isLatest = synchronized(readerProgressLock) { readerProgressJobs[bookId] === job }
+            if (isLatest) return
+        }
     }
 
     val library = LibraryRepository(
