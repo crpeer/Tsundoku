@@ -115,7 +115,7 @@ class NetworkClient(
         .writeTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
-        .dns(sourceDns)
+        .dns(if (cookieScopeId != null) sourceDns else Dns.SYSTEM)
         .cookieJar(scopedCookieJar)
         .build()
 
