@@ -165,8 +165,8 @@ class RhinoLegadoJs(private val network: NetworkClient) : LegadoJs {
     }
 
     private fun sameHost(baseUrl: String, targetUrl: String): Boolean = runCatching {
-        val source = URI(baseUrl).host?.removePrefix("www.")?.lowercase()
-        val target = URI(targetUrl).host?.removePrefix("www.")?.lowercase()
+        val source = URI(baseUrl).host?.lowercase()
+        val target = URI(targetUrl).host?.lowercase()
         source != null && source == target
     }.getOrDefault(false)
 
