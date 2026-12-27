@@ -141,8 +141,9 @@ class ContentPaginatorTest {
     }
 
     @Test
-    fun sameHostIgnoresWwwPrefix() {
-        assertTrue(ContentPaginator.sameHost("https://www.s.com/a", "https://s.com/b"))
+    fun sameHostRequiresExactHostname() {
+        assertFalse(ContentPaginator.sameHost("https://www.s.com/a", "https://s.com/b"))
+        assertTrue(ContentPaginator.sameHost("https://s.com/a", "https://s.com/b"))
         assertFalse(ContentPaginator.sameHost("https://s.com/a", "https://t.com/b"))
         assertFalse(ContentPaginator.sameHost("not a url", "https://s.com/b"))
     }
