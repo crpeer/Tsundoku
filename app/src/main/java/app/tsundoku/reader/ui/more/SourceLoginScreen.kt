@@ -156,6 +156,7 @@ private fun clearVisibleCookiesForUrl(url: String) {
     val paths = buildList {
         add("/")
         if (path.isNotBlank()) {
+            add(path)
             var current = path.substringBeforeLast('/', "").ifBlank { "/" }
             while (current != "/") {
                 add(current)
