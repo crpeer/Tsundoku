@@ -26,6 +26,7 @@ import java.io.IOException
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.ProtocolException
 import java.net.UnknownHostException
 import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
@@ -161,9 +162,59 @@ class NetworkClient(
         .dns(if (cookieScopeId != null) sourceDns else Dns.SYSTEM)
         .apply {
             if (cookieScopeId != null) {
-                addNetworkInterceptor { chain ->
-                    isNonPublicIpLiteral(chain.request().url.host)
-                    chain.proceed(chain.request())
+                // Use an application interceptor so IP literals are rejected before
+                // ConnectInterceptor opens a socket. Redirects are handled here
+                // manually so every follow-up URL is checked before connecting.
+                addInterceptor { chain ->
+                    var request = chain.request()
+                    var redirectCount = 0
+                    while (true) {
+                        isNonPublicIpLiteral(request.url.host)
+                        val response = chain.proceed(request)
+                        val location = if (response.code in REDIRECT_CODES) {
+                            response.header("Location")
+                        } else {
+                            null
+                        }
+                        if (location.isNullOrBlank()) {
+                            return@addInterceptor response
+                        }
+                        if (redirectCount++ >= MAX_REDIRECTS) {
+                            response.close()
+                            throw ProtocolException("Too many redirects: ${request.url}")
+                        }
+                        val nextUrl = request.url.resolve(location)
+                        if (nextUrl == null || nextUrl.scheme !in setOf("http", "https")) {
+                            return@addInterceptor response
+                        }
+
+                        val crossOrigin = request.url.scheme != nextUrl.scheme ||
+                            request.url.host != nextUrl.host ||
+                            request.url.port != nextUrl.port
+                        val switchToGet = response.code in REDIRECT_TO_GET_CODES &&
+                            !request.method.equals("HEAD", ignoreCase = true)
+                        val nextRequest = request.newBuilder()
+                            .url(nextUrl)
+                            .removeHeader("Host")
+                            .apply {
+                                if (switchToGet) {
+                                    method("GET", null)
+                                    removeHeader("Content-Length")
+                                    removeHeader("Transfer-Encoding")
+                                    removeHeader("Content-Type")
+                                }
+                                if (crossOrigin) {
+                                    removeHeader("Authorization")
+                                    removeHeader("Proxy-Authorization")
+                                    removeHeader("Cookie")
+                                }
+                            }
+                            .build()
+                        response.close()
+                        request = nextRequest
+                    }
+                    @Suppress("UNREACHABLE_CODE")
+                    error("unreachable")
                 }
             }
         }
@@ -509,6 +560,9 @@ class NetworkClient(
         const val MAX_TEXT_BYTES = 16L * 1024 * 1024
         const val MAX_DOWNLOAD_BYTES = 512L * 1024 * 1024
         const val DEFAULT_RETRIES = 2
+        private const val MAX_REDIRECTS = 20
+        private val REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)
+        private val REDIRECT_TO_GET_CODES = setOf(300, 301, 302, 303)
 
         val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 " +
