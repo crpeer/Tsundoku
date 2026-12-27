@@ -36,11 +36,35 @@ import kotlin.coroutines.resumeWithException
  */
 class NetworkClient(
     private val minHostIntervalMs: Long = 150L,
-    cookieJar: CookieJar = MemoryCookieJar(),
+    private val cookieJar: CookieJar = MemoryCookieJar(),
+    private val cookieScopeId: Long? = null,
 ) {
 
-    private val cookieJar: CookieJar = cookieJar
     private val hostGates = ConcurrentHashMap<String, HostGate>()
+
+    /** Creates a client whose CookieJar reads and writes only this source's partition. */
+    fun forSource(sourceId: Long): NetworkClient =
+        NetworkClient(minHostIntervalMs, cookieJar, sourceId)
+
+    private val scopedCookieJar = object : CookieJar {
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            val appJar = cookieJar as? AppCookieJar
+            if (cookieScopeId != null && appJar != null) {
+                appJar.saveFromResponse(cookieScopeId, url, cookies)
+            } else {
+                cookieJar.saveFromResponse(url, cookies)
+            }
+        }
+
+        override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            val appJar = cookieJar as? AppCookieJar
+            return if (cookieScopeId != null && appJar != null) {
+                appJar.loadForRequest(cookieScopeId, url)
+            } else {
+                cookieJar.loadForRequest(url)
+            }
+        }
+    }
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -48,7 +72,7 @@ class NetworkClient(
         .writeTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
-        .cookieJar(cookieJar)
+        .cookieJar(scopedCookieJar)
         .build()
 
     // Used for cross-host JavaScript bridge requests: redirects must not expose
@@ -102,21 +126,24 @@ class NetworkClient(
 
     fun importCookies(url: String, cookieHeader: String) {
         val httpUrl = url.toHttpUrlOrNull() ?: return
-        (cookieJar as? AppCookieJar)?.importCookieHeader(httpUrl, cookieHeader)
+        val appJar = cookieJar as? AppCookieJar ?: return
+        if (cookieScopeId != null) appJar.importCookieHeader(cookieScopeId, httpUrl, cookieHeader)
+        else appJar.importCookieHeader(httpUrl, cookieHeader)
     }
 
     fun cookiesFor(url: String): List<Cookie> {
         val httpUrl = url.toHttpUrlOrNull() ?: return emptyList()
-        return cookieJar.loadForRequest(httpUrl)
+        return scopedCookieJar.loadForRequest(httpUrl)
     }
 
     fun cookieHeader(url: String): String {
         val httpUrl = url.toHttpUrlOrNull() ?: return ""
-        return cookieJar.loadForRequest(httpUrl).joinToString("; ") { "${it.name}=${it.value}" }
+        return scopedCookieJar.loadForRequest(httpUrl).joinToString("; ") { "${it.name}=${it.value}" }
     }
 
     fun clearCookies() {
-        (cookieJar as? AppCookieJar)?.clearAll()
+        val appJar = cookieJar as? AppCookieJar ?: return
+        if (cookieScopeId != null) appJar.clear(cookieScopeId) else appJar.clearAll()
     }
 
     private fun buildRequest(
@@ -321,26 +348,37 @@ class NetworkClient(
     }
 
     private class MemoryCookieJar : AppCookieJar {
-        private val cookies = CopyOnWriteArrayList<Cookie>()
+        private val cookies = ConcurrentHashMap<Long, CopyOnWriteArrayList<Cookie>>()
 
-        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) =
+            saveFromResponse(0L, url, cookies)
+
+        override fun saveFromResponse(sourceId: Long, url: HttpUrl, cookies: List<Cookie>) {
+            val partition = cookiesForScope(sourceId)
             val now = System.currentTimeMillis()
-            this.cookies.removeAll { existing -> existing.expiresAt < now }
+            partition.removeAll { it.persistent && it.expiresAt < now }
             for (cookie in cookies) {
-                this.cookies.removeAll {
+                partition.removeAll {
                     it.name == cookie.name && it.domain == cookie.domain && it.path == cookie.path
                 }
-                if (cookie.expiresAt >= now) this.cookies += cookie
+                if (!cookie.persistent || cookie.expiresAt >= now) partition += cookie
             }
         }
 
-        override fun loadForRequest(url: HttpUrl): List<Cookie> {
+        override fun loadForRequest(url: HttpUrl): List<Cookie> =
+            loadForRequest(0L, url)
+
+        override fun loadForRequest(sourceId: Long, url: HttpUrl): List<Cookie> {
+            val partition = cookiesForScope(sourceId)
             val now = System.currentTimeMillis()
-            cookies.removeAll { it.expiresAt < now }
-            return cookies.filter { it.matches(url) }
+            partition.removeAll { it.persistent && it.expiresAt < now }
+            return partition.filter { it.matches(url) }
         }
 
-        override fun importCookieHeader(url: HttpUrl, header: String) {
+        override fun importCookieHeader(url: HttpUrl, header: String) =
+            importCookieHeader(0L, url, header)
+
+        override fun importCookieHeader(sourceId: Long, url: HttpUrl, header: String) {
             for (part in header.split(';')) {
                 val pair = part.trim()
                 val separator = pair.indexOf('=')
@@ -350,16 +388,19 @@ class NetworkClient(
                 val cookie = runCatching {
                     Cookie.Builder().name(name).value(value).domain(url.host).path("/").build()
                 }.getOrNull() ?: continue
-                cookies.removeAll { it.name == cookie.name && it.domain == cookie.domain && it.path == cookie.path }
-                cookies += cookie
+                val partition = cookiesForScope(sourceId)
+                partition.removeAll { it.name == cookie.name && it.domain == cookie.domain && it.path == cookie.path }
+                partition += cookie
             }
         }
 
         override fun cookiesFor(url: HttpUrl): List<Cookie> = loadForRequest(url)
+        override fun cookiesFor(sourceId: Long, url: HttpUrl): List<Cookie> = loadForRequest(sourceId, url)
+        override fun clear(sourceId: Long) { cookies.remove(sourceId) }
+        override fun clearAll() { cookies.clear() }
 
-        override fun clearAll() {
-            cookies.clear()
-        }
+        private fun cookiesForScope(sourceId: Long): CopyOnWriteArrayList<Cookie> =
+            cookies.computeIfAbsent(sourceId) { CopyOnWriteArrayList() }
     }
 
     class HttpStatusException(val code: Int, val url: String) : IOException("HTTP $code: $url")
