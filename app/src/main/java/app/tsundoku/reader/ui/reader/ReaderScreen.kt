@@ -300,6 +300,9 @@ class ReaderViewModel(
             val target = (if (initialChapter >= 0) initialChapter else current.lastChapterIndex)
                 .coerceIn(0, list.size - 1)
             _index.value = target
+            // Opening a chapter directly (for example from book details) must
+            // persist its selection even if the ViewModel is cleared mid-load.
+            container.persistReaderProgress(current.id, target, 0)
             loadChapter(target)
         }
     }
@@ -312,12 +315,9 @@ class ReaderViewModel(
         // Persist the newly selected chapter separately. Debounced scroll saves
         // update only the offset and can no longer roll this index back.
         saveJob?.cancel()
-        // Chapter selection is durable navigation state: let the write finish even
-        // if the reader ViewModel is cleared immediately after navigation.
-        container.appScope.launch {
-            val current = book.value ?: return@launch
-            container.library.updateProgress(current.id, clamped, 0)
-        }
+        // A shared application-scoped writer orders selections across reader
+        // instances and ignores obsolete queued writes.
+        container.persistReaderProgress(bookId, clamped, 0)
         currentOffset = 0
         _index.value = clamped
         loadChapter(clamped)
@@ -341,13 +341,9 @@ class ReaderViewModel(
     }
 
     fun savePdfPage(page: Int) {
-        // PDF page progress must survive a quick reader exit as well.
-        container.appScope.launch {
-            val current = book.value ?: return@launch
-            if (current.lastChapterIndex != page) {
-                container.library.updateProgress(current.id, page)
-            }
-        }
+        // PDF page writes use the same ordered application-scoped writer as
+        // chapter navigation, so an older page cannot win a race.
+        container.persistReaderProgress(bookId, page, 0)
     }
 
     /**
@@ -723,7 +719,6 @@ class ReaderViewModel(
             _initialOffset.value = currentOffset
             _initialRatio.value = pendingRatio
             pendingRatio = -1f
-            container.library.updateProgress(current.id, index, currentOffset)
             refreshAnnotations()
 
             val stored = chapter.content
