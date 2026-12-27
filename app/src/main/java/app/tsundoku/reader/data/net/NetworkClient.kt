@@ -44,7 +44,7 @@ class NetworkClient(
     private val minHostIntervalMs: Long = 150L,
     private val cookieJar: CookieJar = MemoryCookieJar(),
     private val cookieScopeId: Long? = null,
-    private val trustedPrivateHost: String? = null,
+    private val configuredSourceHost: String? = null,
     private val sharedHostGates: ConcurrentHashMap<String, Any> = ConcurrentHashMap(),
 ) {
 
@@ -63,7 +63,7 @@ class NetworkClient(
     private val sourceDns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
             val addresses = Dns.SYSTEM.lookup(hostname)
-            if (hostname.lowercase() != trustedPrivateHost && addresses.any(::isNonPublicAddress)) {
+            if (addresses.any(::isNonPublicAddress)) {
                 throw UnknownHostException("书源请求被安全策略拦截：目标主机解析到本地或保留地址")
             }
             return addresses
@@ -130,7 +130,7 @@ class NetworkClient(
     // the immutable configured source host is allowed to read/write its cookies,
     // including during OkHttp's automatic redirect handling.
     private fun isAllowedCookieHost(url: HttpUrl): Boolean =
-        cookieScopeId == null || trustedPrivateHost?.equals(url.host, ignoreCase = true) == true
+        cookieScopeId == null || configuredSourceHost?.equals(url.host, ignoreCase = true) == true
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
