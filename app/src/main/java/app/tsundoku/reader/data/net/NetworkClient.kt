@@ -44,16 +44,19 @@ class NetworkClient(
     private val cookieJar: CookieJar = MemoryCookieJar(),
     private val cookieScopeId: Long? = null,
     private val trustedPrivateHost: String? = null,
+    private val sharedHostGates: ConcurrentHashMap<String, Any> = ConcurrentHashMap(),
 ) {
 
-    private val hostGates = ConcurrentHashMap<String, HostGate>()
+    // Shared across source-scoped clients so importing many sources cannot bypass
+    // the per-host request interval by creating a new adapter/client instance.
+    private val hostGates = sharedHostGates
 
     /** Creates a client whose CookieJar reads and writes only this source's partition. */
     fun forSource(sourceId: Long, configuredBaseUrl: String? = null): NetworkClient {
         val trustedHost = runCatching {
             configuredBaseUrl?.toHttpUrlOrNull()?.host?.lowercase()
         }.getOrNull()
-        return NetworkClient(minHostIntervalMs, cookieJar, sourceId, trustedHost)
+        return NetworkClient(minHostIntervalMs, cookieJar, sourceId, trustedHost, hostGates)
     }
 
     private val sourceDns = Dns { hostname ->
@@ -257,7 +260,7 @@ class NetworkClient(
     private suspend fun rateLimit(url: String) {
         if (minHostIntervalMs <= 0L) return
         val host = runCatching { url.toHttpUrlOrNull()?.host }.getOrNull() ?: return
-        val gate = hostGates.computeIfAbsent(host) { HostGate() }
+        val gate = hostGates.computeIfAbsent(host) { HostGate() } as HostGate
         gate.mutex.withLock {
             val now = System.nanoTime()
             val waitNanos = minHostIntervalMs * 1_000_000L - (now - gate.lastRequestNanos)
