@@ -57,10 +57,14 @@ class RhinoLegadoJs(private val network: NetworkClient) : LegadoJs {
             future.get(MAX_EVAL_MILLIS, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
             future.cancel(true)
+            sharedExecutor.remove(future)
             Thread.currentThread().interrupt()
             null
         } catch (_: Throwable) {
             future.cancel(true)
+            // FutureTask cancellation does not automatically remove a queued task.
+            // Free the bounded queue slot immediately instead of waiting for a worker.
+            sharedExecutor.remove(future)
             null
         }
     }
