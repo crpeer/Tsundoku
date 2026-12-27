@@ -33,6 +33,9 @@ object BackupCodec {
         appVersion: String = "",
     ): ByteArray {
         val dataBytes = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
+        require(dataBytes.size <= MAX_ENTRY_BYTES) {
+            "备份数据过大（单个条目上限 ${MAX_ENTRY_BYTES / 1024 / 1024} MB）"
+        }
         val manifest = BackupManifest(
             createdAt = createdAt,
             appVersion = appVersion,
@@ -54,7 +57,11 @@ object BackupCodec {
             put(ENTRY_MANIFEST, manifestBytes)
             put(ENTRY_DATA, dataBytes)
         }
-        return output.toByteArray()
+        return output.toByteArray().also { bytes ->
+            require(bytes.size <= MAX_BACKUP_BYTES) {
+                "备份文件过大（上限 ${MAX_BACKUP_BYTES / 1024 / 1024} MB）"
+            }
+        }
     }
 
     fun decode(bytes: ByteArray): DecodedBackup {
