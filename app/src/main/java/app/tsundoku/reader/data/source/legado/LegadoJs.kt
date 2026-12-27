@@ -73,7 +73,12 @@ class RhinoLegadoJs(private val network: NetworkClient) : LegadoJs {
         return try {
             val scope = cx.initStandardObjects()
             removeUnsafeGlobals(scope)
-            installBridge(cx, scope, variables["baseUrl"].orEmpty())
+            installBridge(
+                cx,
+                scope,
+                variables["baseUrl"].orEmpty(),
+                variables["source"].orEmpty().ifBlank { variables["baseUrl"].orEmpty() },
+            )
             variables.forEach { (key, value) ->
                 if (key !in RESERVED_NAMES) putValue(cx, scope, key, value)
             }
@@ -117,7 +122,7 @@ class RhinoLegadoJs(private val network: NetworkClient) : LegadoJs {
         )
     }
 
-    private fun installBridge(cx: Context, scope: Scriptable, baseUrl: String) {
+    private fun installBridge(cx: Context, scope: Scriptable, baseUrl: String, sourceOrigin: String) {
         val javaObject = cx.newObject(scope)
         fun bind(name: String, fn: (Array<out Any?>) -> Any?) {
             val function: BaseFunction = object : BaseFunction() {
@@ -133,12 +138,12 @@ class RhinoLegadoJs(private val network: NetworkClient) : LegadoJs {
             // Preserve same-site source behavior, but never attach cookies from
             // unrelated logged-in sites to a script-controlled cross-host request.
             runCatching {
-                network.requestBlocking(url, includeCookies = sameHost(baseUrl, url))
+                network.requestBlocking(url, includeCookies = sameHost(sourceOrigin, url))
             }.getOrDefault("")
         }
         bind("getCookie") { args ->
             val url = absoluteUrl(args.firstOrNull()?.toString().orEmpty().trim(), baseUrl)
-            if (sameHost(baseUrl, url)) network.cookieHeader(url) else ""
+            if (sameHost(sourceOrigin, url)) network.cookieHeader(url) else ""
         }
         bind("put") { args ->
             val key = args.getOrNull(0)?.toString().orEmpty()
