@@ -3,6 +3,7 @@ package app.tsundoku.reader.data.net
 import app.tsundoku.reader.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -165,6 +166,9 @@ class NetworkClient(
         charset: String? = null,
         includeCookies: Boolean = true,
     ): String {
+        // The JS bridge is synchronous, but it must obey the same per-host interval
+        // as coroutine-based source requests.
+        runBlocking { rateLimit(url) }
         val request = buildRequest(url, method, headers, body)
         val call = (if (includeCookies) client else cookieIsolatedClient).newCall(request)
         call.timeout().timeout(8, TimeUnit.SECONDS)
