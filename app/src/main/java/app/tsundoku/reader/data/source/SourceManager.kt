@@ -19,6 +19,8 @@ import app.tsundoku.reader.domain.model.WebSourceConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import java.util.concurrent.ConcurrentHashMap
 
 /** 管理已安装的来源，并按类型构造 [BookSource] 实例。 */
@@ -62,6 +64,27 @@ class SourceManager(
     suspend fun sourceById(id: Long): BookSource? =
         sourceDao.get(id)?.toModel()?.let { build(it) }
 
+    /**
+     * A source's configured origin is the only private-network host implicitly trusted.
+     * Redirects and rule-generated requests to other private/reserved hosts are blocked
+     * by the source-scoped client's DNS policy.
+     */
+    private fun configuredBaseUrl(info: BookSourceInfo): String? = runCatching {
+        val root = SourceConfigs.json.parseToJsonElement(info.config).jsonObject
+        val key = when (info.type) {
+            SourceType.LEGADO -> "bookSourceUrl"
+            SourceType.WEB -> "base_url"
+            SourceType.OPDS -> "url"
+            SourceType.RSS -> "feed_url"
+            SourceType.LOCAL -> return null
+        }
+        (root[key] as? JsonPrimitive)?.content
+            ?.substringBefore("##")
+            ?.substringBefore('#')
+            ?.trim()
+            ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+    }.getOrNull()
+
     private fun legadoRuntime(info: BookSourceInfo, sourceNetwork: NetworkClient): LegadoJs {
         return legadoRuntimes.compute(info.id) { _, cached ->
             if (cached != null && cached.config == info.config) {
@@ -75,7 +98,7 @@ class SourceManager(
     fun build(info: BookSourceInfo): BookSource? {
         // All remote adapters receive a source-scoped client. Network-level rate
         // limiting remains shared, while authentication cookies are partitioned.
-        val sourceNetwork = network.forSource(info.id)
+        val sourceNetwork = network.forSource(info.id, configuredBaseUrl(info))
         return when (info.type) {
             SourceType.WEB -> runCatching {
                 WebSource(info, SourceConfigs.json.decodeFromString<WebSourceConfig>(info.config), sourceNetwork)
