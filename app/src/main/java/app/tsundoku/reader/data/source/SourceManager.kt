@@ -24,7 +24,7 @@ import kotlinx.serialization.decodeFromString
 class SourceManager(
     private val sourceDao: SourceDao,
     private val network: NetworkClient,
-    private val legadoJsFactory: () -> LegadoJs = { LegadoJs.Noop },
+    private val legadoJsFactory: (NetworkClient) -> LegadoJs = { LegadoJs.Noop },
 ) {
 
     val sources: Flow<List<BookSourceInfo>> =
@@ -49,23 +49,33 @@ class SourceManager(
     suspend fun sourceById(id: Long): BookSource? =
         sourceDao.get(id)?.toModel()?.let { build(it) }
 
-    fun build(info: BookSourceInfo): BookSource? = when (info.type) {
-        SourceType.WEB -> runCatching {
-            WebSource(info, SourceConfigs.json.decodeFromString<WebSourceConfig>(info.config), network)
-        }.getOrNull()
+    fun build(info: BookSourceInfo): BookSource? {
+        // All remote adapters receive a source-scoped client. Network-level rate
+        // limiting remains shared, while authentication cookies are partitioned.
+        val sourceNetwork = network.forSource(info.id)
+        return when (info.type) {
+            SourceType.WEB -> runCatching {
+                WebSource(info, SourceConfigs.json.decodeFromString<WebSourceConfig>(info.config), sourceNetwork)
+            }.getOrNull()
 
-        SourceType.LEGADO -> runCatching {
-            LegadoSource(info, SourceConfigs.json.decodeFromString<LegadoSourceConfig>(info.config), network, legadoJsFactory())
-        }.getOrNull()
+            SourceType.LEGADO -> runCatching {
+                LegadoSource(
+                    info,
+                    SourceConfigs.json.decodeFromString<LegadoSourceConfig>(info.config),
+                    sourceNetwork,
+                    legadoJsFactory(sourceNetwork),
+                )
+            }.getOrNull()
 
-        SourceType.OPDS -> runCatching {
-            OpdsSource(info, SourceConfigs.json.decodeFromString<OpdsConfig>(info.config), network)
-        }.getOrNull()
+            SourceType.OPDS -> runCatching {
+                OpdsSource(info, SourceConfigs.json.decodeFromString<OpdsConfig>(info.config), sourceNetwork)
+            }.getOrNull()
 
-        SourceType.RSS -> runCatching {
-            RssSource(info, SourceConfigs.json.decodeFromString<RssConfig>(info.config), network)
-        }.getOrNull()
+            SourceType.RSS -> runCatching {
+                RssSource(info, SourceConfigs.json.decodeFromString<RssConfig>(info.config), sourceNetwork)
+            }.getOrNull()
 
-        SourceType.LOCAL -> null
+            SourceType.LOCAL -> null
+        }
     }
 }
