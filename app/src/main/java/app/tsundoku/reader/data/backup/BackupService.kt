@@ -111,7 +111,7 @@ class BackupService(
                         // EPUB chapter content stores an extracted absolute path.
                         // Never restore a stale path as if it were chapter HTML.
                         content = chapter.content?.takeIf { content ->
-                            !looksLikeLocalPath(content) || File(content).exists()
+                            !looksLikeLocalPath(content) || localFileExists(content)
                         },
                         read = chapter.read,
                         updatedAt = chapter.updatedAt,
@@ -305,12 +305,17 @@ class BackupService(
     }
 
     private fun preserveExistingLocalPath(backupPath: String, currentPath: String?): String {
-        if (!looksLikeLocalPath(backupPath) || File(backupPath).exists()) return backupPath
-        return currentPath?.takeIf { looksLikeLocalPath(it) && File(it).exists() } ?: backupPath
+        if (!looksLikeLocalPath(backupPath) || localFileExists(backupPath)) return backupPath
+        return currentPath?.takeIf { looksLikeLocalPath(it) && localFileExists(it) } ?: backupPath
     }
 
     private fun looksLikeLocalPath(value: String): Boolean =
         value.startsWith("/") || value.startsWith("file://")
+
+    private fun localFileExists(value: String): Boolean = runCatching {
+        val path = if (value.startsWith("file://")) Uri.parse(value).path ?: return@runCatching false else value
+        File(path).exists()
+    }.getOrDefault(false)
 
     private fun BackupPayload.toSummary(): BackupSummary = BackupSummary(
         sources = sources.size,
