@@ -88,6 +88,10 @@ class RhinoLegadoJs(private val network: NetworkClient) : LegadoJs {
             val hasReturn = RETURN_PATTERN.containsMatchIn(code)
             val evaluatedCode = if (hasReturn) "(function(){\n$code\n})()" else code
             val evaluated = cx.evaluateString(scope, evaluatedCode, "legado.js", 1, null)
+            if (hasReturn && (evaluated === Undefined.instance || evaluated === Context.getUndefinedValue())) {
+                // Preserve JavaScript's explicit `return undefined` as its string form.
+                return "undefined"
+            }
             if (evaluated != null && evaluated !== Undefined.instance && evaluated !== Context.getUndefinedValue()) {
                 return Context.toString(evaluated).trim()
             }
