@@ -162,6 +162,10 @@ class NetworkClient(
         .dns(if (cookieScopeId != null) sourceDns else Dns.SYSTEM)
         .apply {
             if (cookieScopeId != null) {
+                // Disable OkHttp's internal redirect loop; the application interceptor
+                // below must inspect each Location before the next connection is opened.
+                followRedirects(false)
+                followSslRedirects(false)
                 // Use an application interceptor so IP literals are rejected before
                 // ConnectInterceptor opens a socket. Redirects are handled here
                 // manually so every follow-up URL is checked before connecting.
