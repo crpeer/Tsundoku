@@ -32,17 +32,35 @@ class StorageMigrator(
             for ((index, book) in books.withIndex()) {
                 val source = storage.locationOf(book) ?: continue
                 val dest = storage.createBookFolder(book.title)
+                var databaseUpdateAttempted = false
                 try {
                     storage.copyFolder(source, dest)
                     val cover = storage.coverRef(dest)
+                    // Once the database update is attempted, never delete the destination
+                    // until the old location has been restored successfully.
+                    databaseUpdateAttempted = true
                     library.updateStorageLocation(book.id, dest.ref, cover)
                     meta.sync(book.id)
                     migrated++
-                    onProgress(index + 1, books.size)
                 } catch (error: Throwable) {
-                    storage.deleteFolder(dest)
+                    if (databaseUpdateAttempted) {
+                        val rolledBack = runCatching {
+                            library.updateStorageLocation(book.id, source.ref, book.coverPath)
+                        }.isSuccess
+                        if (rolledBack) {
+                            storage.deleteFolder(dest)
+                        } else {
+                            // Keep both copies if rollback fails: the DB may still point here.
+                            error.addSuppressed(
+                                IllegalStateException("数据库位置回滚失败；为避免丢失数据，保留迁移目标目录：${dest.ref}"),
+                            )
+                        }
+                    } else {
+                        storage.deleteFolder(dest)
+                    }
                     throw error
                 }
+                onProgress(index + 1, books.size)
             }
             migrated
         } catch (error: Throwable) {
