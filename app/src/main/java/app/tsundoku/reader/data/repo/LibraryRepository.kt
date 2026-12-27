@@ -136,7 +136,7 @@ class LibraryRepository(
 
     /** 只更新章节内位置，不动章节索引（滚动/翻页时高频调用）。 */
     suspend fun updatePosition(bookId: Long, chapterIndex: Int, offset: Int) =
-        bookDao.updatePositionOffset(bookId, System.currentTimeMillis(), offset)
+        bookDao.updatePositionOffset(bookId, chapterIndex, System.currentTimeMillis(), offset)
 
     suspend fun markRead(bookId: Long, chapterIndex: Int, read: Boolean) =
         chapterDao.setRead(bookId, chapterIndex, read)
