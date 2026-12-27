@@ -128,12 +128,14 @@ class ContentPaginatorTest {
     }
 
     @Test(expected = kotlinx.coroutines.CancellationException::class)
-    fun propagatesCoroutineCancellation() = runBlocking {
-        ContentPaginator.collect(
-            firstUrl = "https://s.com/1.html",
-            fetch = { throw kotlinx.coroutines.CancellationException("cancelled") },
-            parse = { _, _ -> page("unused", null) },
-        )
+    fun propagatesCoroutineCancellation(): Unit {
+        runBlocking {
+            ContentPaginator.collect(
+                firstUrl = "https://s.com/1.html",
+                fetch = { throw kotlinx.coroutines.CancellationException("cancelled") },
+                parse = { _, _ -> page("unused", null) },
+            )
+        }
     }
 
     @Test
