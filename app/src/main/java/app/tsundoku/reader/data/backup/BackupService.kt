@@ -216,8 +216,8 @@ class BackupService(
             // A backup does not contain original local book files. If its absolute
             // paths belong to another device, retain a valid local copy already present
             // in this installation rather than replacing it with a dead path.
-            val restoredUrl = preserveExistingLocalPath(backup.url, match?.url)
-            val restoredCoverPath = backup.coverPath?.let { preserveExistingLocalPath(it, match?.coverPath) }
+            val restoredUrl = preserveExistingPath(backup.url, match?.url)
+            val restoredCoverPath = backup.coverPath?.let { preserveExistingPath(it, match?.coverPath) }
             val entity = BookEntity(
                 id = match?.id ?: 0,
                 title = backup.title,
@@ -255,7 +255,12 @@ class BackupService(
                         idx = chapter.idx,
                         title = chapter.title,
                         url = chapter.url,
-                        content = chapter.content,
+                        content = chapter.content?.takeIf { value ->
+                            // EPUB chapter content is an extracted absolute file path.
+                            // A path that existed on the backup device may not exist here.
+                            !backup.format.equals("EPUB", ignoreCase = true) ||
+                                !looksLikeLocalPath(value) || localFileExists(value)
+                        },
                         read = chapter.read,
                         updatedAt = chapter.updatedAt,
                     )
@@ -304,13 +309,31 @@ class BackupService(
         return restoredIds
     }
 
-    private fun preserveExistingLocalPath(backupPath: String, currentPath: String?): String {
-        if (!looksLikeLocalPath(backupPath) || localFileExists(backupPath)) return backupPath
-        return currentPath?.takeIf { looksLikeLocalPath(it) && localFileExists(it) } ?: backupPath
+    private fun preserveExistingPath(backupPath: String, currentPath: String?): String {
+        if (!isStoragePath(backupPath) || storagePathExists(backupPath)) return backupPath
+        return currentPath?.takeIf { isStoragePath(it) && storagePathExists(it) } ?: backupPath
     }
+
+    private fun isStoragePath(value: String): Boolean =
+        looksLikeLocalPath(value) || value.startsWith("content://")
 
     private fun looksLikeLocalPath(value: String): Boolean =
         value.startsWith("/") || value.startsWith("file://")
+
+    private fun storagePathExists(value: String): Boolean =
+        if (value.startsWith("content://")) {
+            runCatching {
+                context.contentResolver.query(
+                    Uri.parse(value),
+                    arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID),
+                    null,
+                    null,
+                    null,
+                )?.use { it.moveToFirst() } ?: false
+            }.getOrDefault(false)
+        } else {
+            localFileExists(value)
+        }
 
     private fun localFileExists(value: String): Boolean = runCatching {
         val path = if (value.startsWith("file://")) Uri.parse(value).path ?: return@runCatching false else value
