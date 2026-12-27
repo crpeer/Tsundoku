@@ -284,12 +284,19 @@ class SettingsRepository(private val context: Context) {
         }.toMap()
     }
 
-    suspend fun replaceBookReaderSettings(values: Map<Long, ReaderSettings>) {
-        // A backup may contain only a subset of the current library. Update the
-        // entries it knows about without deleting settings for other local books.
+    suspend fun replaceBookReaderSettings(
+        restoredBookIds: Set<Long>,
+        values: Map<Long, ReaderSettings>,
+    ) {
+        // Only books included in this restore are reconciled. A restored book
+        // absent from the backup used global settings, so remove its old override;
+        // books not restored at all keep their local overrides untouched.
         context.settingsDataStore.edit { prefs ->
-            values.forEach { (bookId, settings) ->
-                prefs[bookReaderSettingsKey(bookId)] = SourceConfigs.json.encodeToString(settings)
+            restoredBookIds.forEach { bookId ->
+                val key = bookReaderSettingsKey(bookId)
+                val value = values[bookId]
+                if (value == null) prefs.remove(key)
+                else prefs[key] = SourceConfigs.json.encodeToString(value)
             }
         }
     }
