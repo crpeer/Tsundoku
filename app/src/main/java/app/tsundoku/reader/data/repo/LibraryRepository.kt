@@ -96,20 +96,32 @@ class LibraryRepository(
             // Keep user annotations/bookmarks attached to the same matched chapter
             // when the remote table inserts, removes, or reorders chapters.
             annotationDao?.getForBook(bookId)?.forEach { item ->
-                val newIndex = merged.indexMapping[item.chapterIndex] ?: return@forEach
-                if (newIndex != item.chapterIndex) {
+                // Keep notes from removed chapters, but detach them from the new
+                // chapter occupying the same numeric index.
+                val newIndex = merged.indexMapping[item.chapterIndex]
+                val targetIndex = newIndex ?: -1
+                val targetTitle = if (newIndex == null) item.chapterTitle else {
+                    merged.chapters.getOrNull(newIndex)?.title ?: item.chapterTitle
+                }
+                if (targetIndex != item.chapterIndex || targetTitle != item.chapterTitle) {
                     annotationDao.update(item.copy(
-                        chapterIndex = newIndex,
-                        chapterTitle = merged.chapters.getOrNull(newIndex)?.title ?: item.chapterTitle,
+                        chapterIndex = targetIndex,
+                        chapterTitle = targetTitle,
                     ))
                 }
             }
             bookmarkDao?.getForBook(bookId)?.forEach { item ->
-                val newIndex = merged.indexMapping[item.chapterIndex] ?: return@forEach
-                if (newIndex != item.chapterIndex) {
+                // -1 means the original chapter no longer exists; retain the
+                // bookmark in the list without making it jump to an unrelated chapter.
+                val newIndex = merged.indexMapping[item.chapterIndex]
+                val targetIndex = newIndex ?: -1
+                val targetTitle = if (newIndex == null) item.chapterTitle else {
+                    merged.chapters.getOrNull(newIndex)?.title ?: item.chapterTitle
+                }
+                if (targetIndex != item.chapterIndex || targetTitle != item.chapterTitle) {
                     bookmarkDao.update(item.copy(
-                        chapterIndex = newIndex,
-                        chapterTitle = merged.chapters.getOrNull(newIndex)?.title ?: item.chapterTitle,
+                        chapterIndex = targetIndex,
+                        chapterTitle = targetTitle,
                     ))
                 }
             }
