@@ -80,11 +80,15 @@ class LibraryRepository(
      */
     suspend fun syncChapters(bookId: Long, remote: List<ChapterItem>): ChapterMerge.Result? {
         if (remote.isEmpty()) return null
-        val book = bookDao.getBook(bookId) ?: return null
-        val local = chapterDao.getChapters(bookId)
-        val merged = ChapterMerge.merge(bookId, local, remote, book.lastChapterIndex)
-
+        var result: ChapterMerge.Result? = null
         transaction {
+            // Read, merge, and apply under the same transaction. Otherwise two
+            // overlapping refreshes can calculate mappings from the same stale
+            // catalog and the later transaction can remap notes a second time.
+            val book = bookDao.getBook(bookId) ?: return@transaction
+            val local = chapterDao.getChapters(bookId)
+            val merged = ChapterMerge.merge(bookId, local, remote, book.lastChapterIndex)
+            result = merged
             chapterDao.deleteForBook(bookId)
             chapterDao.insertAll(merged.chapters)
             bookDao.updateProgress(
@@ -126,7 +130,7 @@ class LibraryRepository(
                 }
             }
         }
-        return merged
+        return result
     }
 
     suspend fun dropChaptersFrom(bookId: Long, fromIndex: Int) = chapterDao.deleteFrom(bookId, fromIndex)
