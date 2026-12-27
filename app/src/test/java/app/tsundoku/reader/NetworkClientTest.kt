@@ -80,6 +80,26 @@ class NetworkClientTest {
     }
 
     @Test
+    fun sourceCookieScopesAreIsolatedAndClearedIndependently() {
+        val shared = NetworkClient(minHostIntervalMs = 0)
+        val sourceA = shared.forSource(101L)
+        val sourceB = shared.forSource(202L)
+        val url = "https://example.com/books/1"
+
+        sourceA.importCookies("https://example.com/login", "session=source-a")
+        assertTrue(sourceA.cookieHeader(url).contains("session=source-a"))
+        assertTrue(sourceB.cookieHeader(url).isEmpty())
+
+        sourceB.importCookies("https://example.com/login", "session=source-b")
+        assertTrue(sourceB.cookieHeader(url).contains("session=source-b"))
+        assertTrue(sourceA.cookieHeader(url).contains("session=source-a"))
+
+        sourceA.clearCookies()
+        assertTrue(sourceA.cookiesFor(url).isEmpty())
+        assertTrue(sourceB.cookieHeader(url).contains("session=source-b"))
+    }
+
+    @Test
     fun cancellingCoroutineCancelsUnderlyingHttpCall() = runBlocking {
         val server = MockWebServer()
         server.start()
