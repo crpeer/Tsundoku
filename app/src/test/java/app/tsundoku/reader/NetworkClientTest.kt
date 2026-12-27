@@ -82,8 +82,8 @@ class NetworkClientTest {
     @Test
     fun sourceCookieScopesAreIsolatedAndClearedIndependently() {
         val shared = NetworkClient(minHostIntervalMs = 0)
-        val sourceA = shared.forSource(101L)
-        val sourceB = shared.forSource(202L)
+        val sourceA = shared.forSource(101L, "https://example.com")
+        val sourceB = shared.forSource(202L, "https://example.com")
         val url = "https://example.com/books/1"
 
         sourceA.importCookies("https://example.com/login", "session=source-a")
