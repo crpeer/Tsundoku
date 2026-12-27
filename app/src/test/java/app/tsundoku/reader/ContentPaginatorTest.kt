@@ -72,6 +72,7 @@ class ContentPaginatorTest {
         )
         assertEquals(1, result.pages)
         assertTrue(result.errors.any { it.contains("同一站点") })
+        assertTrue(result.truncated)
     }
 
     @Test
@@ -86,6 +87,20 @@ class ContentPaginatorTest {
         assertEquals(1, result.pages)
         assertEquals("<p>一</p>", result.html)
         assertTrue(result.errors.single().contains("HTTP 500"))
+        assertTrue(result.truncated)
+    }
+
+    @Test
+    fun parseFailureMarksCollectedContentIncomplete() = runBlocking {
+        val result = ContentPaginator.collect(
+            firstUrl = "https://s.com/1.html",
+            fetch = { "x" },
+            parse = { _, _ -> throw IllegalStateException("selector no longer matches") },
+        )
+        assertEquals(0, result.pages)
+        assertEquals("", result.html)
+        assertTrue(result.errors.single().contains("解析失败"))
+        assertTrue(result.truncated)
     }
 
     @Test
@@ -98,6 +113,7 @@ class ContentPaginatorTest {
         assertEquals(0, result.pages)
         assertEquals("", result.html)
         assertFalse(result.errors.isEmpty())
+        assertTrue(result.truncated)
     }
 
     @Test
@@ -109,6 +125,7 @@ class ContentPaginatorTest {
         )
         assertEquals(1, result.pages)
         assertTrue(result.errors.any { it.contains("不受支持") })
+        assertTrue(result.truncated)
     }
 
     @Test
