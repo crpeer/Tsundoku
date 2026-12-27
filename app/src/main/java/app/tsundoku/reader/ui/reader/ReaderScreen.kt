@@ -358,7 +358,7 @@ class ReaderViewModel(
         saveJob?.cancel()
         saveJob = viewModelScope.launch {
             delay(POSITION_DEBOUNCE_MS)
-            persistPosition(chapterIndex, offset)
+            container.persistReaderProgress(bookId, chapterIndex, offset)
         }
     }
 
@@ -366,19 +366,12 @@ class ReaderViewModel(
     suspend fun flushPosition() {
         // PDF pages are persisted by savePdfPage(); currentOffset belongs to the
         // HTML reader and would otherwise overwrite the PDF page index with zero.
-        if (book.value?.format == BookFormat.PDF) {
-            container.awaitReaderProgress(bookId)
-            syncMetadataSafely()
-            return
+        if (book.value?.format != BookFormat.PDF) {
+            saveJob?.cancel()
+            container.persistReaderProgress(bookId, _index.value, currentOffset)
         }
-        saveJob?.cancel()
-        persistPosition(_index.value, currentOffset)
-        container.meta.sync(bookId)
-    }
-
-    private suspend fun persistPosition(chapterIndex: Int, offset: Int) {
-        val current = book.value ?: return
-        container.library.updatePosition(current.id, chapterIndex, offset)
+        container.awaitReaderProgress(bookId)
+        syncMetadataSafely()
     }
 
     private suspend fun syncMetadataSafely() {
@@ -408,15 +401,16 @@ class ReaderViewModel(
 
     override fun onCleared() {
         super.onCleared()
-        // PDF page progress is saved explicitly; never flush the HTML offset here.
-        if (book.value?.format == BookFormat.PDF) return
-        // viewModelScope 已经在取消，用应用级作用域保证最后一次写入。
-        val chapterIndex = _index.value
-        val offset = currentOffset
+        // Enqueue HTML position synchronously before launching the await, so a
+        // newly opened reader cannot be overtaken by this ViewModel's exit write.
+        if (book.value?.format != BookFormat.PDF) {
+            container.persistReaderProgress(bookId, _index.value, currentOffset)
+        }
+        // PDF page progress is already in the shared writer; both formats wait
+        // for the latest per-book write before refreshing the metadata copy.
         container.appScope.launch {
-            val current = book.value ?: return@launch
-            container.library.updatePosition(current.id, chapterIndex, offset)
-            container.meta.sync(current.id)
+            container.awaitReaderProgress(bookId)
+            syncMetadataSafely()
         }
     }
 
