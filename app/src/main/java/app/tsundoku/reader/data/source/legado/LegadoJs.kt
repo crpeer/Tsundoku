@@ -12,7 +12,10 @@ import java.net.URI
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 /** Legado 规则内的 JavaScript 求值器。 */
@@ -45,11 +48,27 @@ class RhinoLegadoJs(private val network: NetworkClient) : LegadoJs {
     override fun evaluate(script: String, variables: Map<String, String?>): String? {
         val code = script.trim()
         if (code.isEmpty() || code.length > MAX_SCRIPT_CHARS) return null
-        val future = sharedExecutor.submit<String?> { evaluateInternal(code, variables) }
+        // Do not let timed-out scripts accumulate an unbounded number of worker threads.
+        // Keep the concrete FutureTask reference: it is both Future and Runnable,
+        // which lets ThreadPoolExecutor.remove() remove a timed-out queued task.
+        val task = FutureTask<String?> { evaluateInternal(code, variables) }
+        try {
+            sharedExecutor.execute(task)
+        } catch (_: RejectedExecutionException) {
+            return null
+        }
         return try {
-            future.get(MAX_EVAL_MILLIS, TimeUnit.MILLISECONDS)
+            task.get(MAX_EVAL_MILLIS, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            task.cancel(true)
+            sharedExecutor.remove(task)
+            Thread.currentThread().interrupt()
+            null
         } catch (_: Throwable) {
-            future.cancel(true)
+            task.cancel(true)
+            // Cancellation does not automatically remove a queued task.
+            // Free the bounded queue slot immediately instead of waiting for a worker.
+            sharedExecutor.remove(task)
             null
         }
     }
@@ -62,7 +81,12 @@ class RhinoLegadoJs(private val network: NetworkClient) : LegadoJs {
         return try {
             val scope = cx.initStandardObjects()
             removeUnsafeGlobals(scope)
-            installBridge(cx, scope, variables["baseUrl"].orEmpty())
+            installBridge(
+                cx,
+                scope,
+                variables["baseUrl"].orEmpty(),
+                variables["source"].orEmpty().ifBlank { variables["baseUrl"].orEmpty() },
+            )
             variables.forEach { (key, value) ->
                 if (key !in RESERVED_NAMES) putValue(cx, scope, key, value)
             }
@@ -77,6 +101,10 @@ class RhinoLegadoJs(private val network: NetworkClient) : LegadoJs {
             val hasReturn = RETURN_PATTERN.containsMatchIn(code)
             val evaluatedCode = if (hasReturn) "(function(){\n$code\n})()" else code
             val evaluated = cx.evaluateString(scope, evaluatedCode, "legado.js", 1, null)
+            if (hasReturn && (evaluated === Undefined.instance || evaluated === Context.getUndefinedValue())) {
+                // Preserve JavaScript's explicit `return undefined` as its string form.
+                return "undefined"
+            }
             if (evaluated != null && evaluated !== Undefined.instance && evaluated !== Context.getUndefinedValue()) {
                 return Context.toString(evaluated).trim()
             }
@@ -102,7 +130,7 @@ class RhinoLegadoJs(private val network: NetworkClient) : LegadoJs {
         )
     }
 
-    private fun installBridge(cx: Context, scope: Scriptable, baseUrl: String) {
+    private fun installBridge(cx: Context, scope: Scriptable, baseUrl: String, sourceOrigin: String) {
         val javaObject = cx.newObject(scope)
         fun bind(name: String, fn: (Array<out Any?>) -> Any?) {
             val function: BaseFunction = object : BaseFunction() {
@@ -115,11 +143,15 @@ class RhinoLegadoJs(private val network: NetworkClient) : LegadoJs {
             val raw = args.firstOrNull()?.toString().orEmpty().trim()
             if (raw.isEmpty()) return@bind ""
             val url = absoluteUrl(raw.substringBefore(",{").trim(), baseUrl)
-            runCatching { network.requestBlocking(url) }.getOrDefault("")
+            // Preserve same-site source behavior, but never attach cookies from
+            // unrelated logged-in sites to a script-controlled cross-host request.
+            runCatching {
+                network.requestBlocking(url, includeCookies = sameHost(sourceOrigin, url))
+            }.getOrDefault("")
         }
         bind("getCookie") { args ->
             val url = absoluteUrl(args.firstOrNull()?.toString().orEmpty().trim(), baseUrl)
-            network.cookieHeader(url)
+            if (sameHost(sourceOrigin, url)) network.cookieHeader(url) else ""
         }
         bind("put") { args ->
             val key = args.getOrNull(0)?.toString().orEmpty()
@@ -144,6 +176,12 @@ class RhinoLegadoJs(private val network: NetworkClient) : LegadoJs {
         bind("md5Encode16") { args -> md5(args.firstOrNull()?.toString().orEmpty(), 16) }
         ScriptableObject.putProperty(scope, "java", javaObject)
     }
+
+    private fun sameHost(baseUrl: String, targetUrl: String): Boolean = runCatching {
+        val source = URI(baseUrl).host?.lowercase()
+        val target = URI(targetUrl).host?.lowercase()
+        source != null && source == target
+    }.getOrDefault(false)
 
     private fun absoluteUrl(raw: String, baseUrl: String): String {
         if (raw.startsWith("http://") || raw.startsWith("https://")) return raw
@@ -177,9 +215,15 @@ class RhinoLegadoJs(private val network: NetworkClient) : LegadoJs {
     }
 
     private companion object {
-        val sharedExecutor = Executors.newCachedThreadPool { runnable ->
-            Thread(runnable, "legado-js").apply { isDaemon = true }
-        }
+        val sharedExecutor = ThreadPoolExecutor(
+            2,
+            2,
+            0L,
+            TimeUnit.MILLISECONDS,
+            ArrayBlockingQueue(16),
+            { runnable -> Thread(runnable, "legado-js").apply { isDaemon = true } },
+            ThreadPoolExecutor.AbortPolicy(),
+        )
         const val MAX_EVAL_NANOS = 3_000_000_000L
         const val MAX_EVAL_MILLIS = 3_200L
         const val MAX_SCRIPT_CHARS = 32_000

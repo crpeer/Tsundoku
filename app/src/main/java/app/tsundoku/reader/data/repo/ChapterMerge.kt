@@ -20,6 +20,8 @@ object ChapterMerge {
         val removed: Int,
         /** 原来读到第几章，映射到新目录后的下标。 */
         val progressIndex: Int,
+        /** 已匹配旧章节的旧下标 -> 新下标，用于迁移批注与书签。 */
+        val indexMapping: Map<Int, Int>,
         /** 标题发生变化的章节数。 */
         val renamed: Int,
     )
@@ -32,7 +34,7 @@ object ChapterMerge {
         now: Long = System.currentTimeMillis(),
     ): Result {
         if (remote.isEmpty()) {
-            return Result(local, added = 0, removed = 0, progressIndex = previousIndex.coerceAtLeast(0), renamed = 0)
+            return Result(local, added = 0, removed = 0, progressIndex = previousIndex.coerceAtLeast(0), indexMapping = local.associate { it.idx to it.idx }, renamed = 0)
         }
 
         val byUrl = local.filter { it.url.isNotBlank() }.associateBy { it.url }
@@ -74,6 +76,13 @@ object ChapterMerge {
                 ?: previousIndex.coerceIn(0, (merged.size - 1).coerceAtLeast(0))
         }
 
-        return Result(merged, added, removed, progressIndex, renamed)
+        // Build the reverse lookup once. Searching the merged list for every old
+        // chapter is quadratic and can block the UI for large source catalogs.
+        val newIndexById = merged.mapIndexed { index, chapter -> chapter.id to index }.toMap()
+        val indexMapping = local.mapNotNull { old ->
+            newIndexById[old.id]?.let { newIndex -> old.idx to newIndex }
+        }.toMap()
+
+        return Result(merged, added, removed, progressIndex, indexMapping, renamed)
     }
 }

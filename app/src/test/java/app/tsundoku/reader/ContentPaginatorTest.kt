@@ -43,6 +43,7 @@ class ContentPaginatorTest {
         )
         assertEquals(2, result.pages)
         assertEquals("<p>一</p><p>二</p>", result.html)
+        assertTrue(result.truncated)
     }
 
     @Test
@@ -72,6 +73,7 @@ class ContentPaginatorTest {
         )
         assertEquals(1, result.pages)
         assertTrue(result.errors.any { it.contains("同一站点") })
+        assertTrue(result.truncated)
     }
 
     @Test
@@ -86,6 +88,20 @@ class ContentPaginatorTest {
         assertEquals(1, result.pages)
         assertEquals("<p>一</p>", result.html)
         assertTrue(result.errors.single().contains("HTTP 500"))
+        assertTrue(result.truncated)
+    }
+
+    @Test
+    fun parseFailureMarksCollectedContentIncomplete() = runBlocking {
+        val result = ContentPaginator.collect(
+            firstUrl = "https://s.com/1.html",
+            fetch = { "x" },
+            parse = { _, _ -> throw IllegalStateException("selector no longer matches") },
+        )
+        assertEquals(0, result.pages)
+        assertEquals("", result.html)
+        assertTrue(result.errors.single().contains("解析失败"))
+        assertTrue(result.truncated)
     }
 
     @Test
@@ -98,6 +114,7 @@ class ContentPaginatorTest {
         assertEquals(0, result.pages)
         assertEquals("", result.html)
         assertFalse(result.errors.isEmpty())
+        assertTrue(result.truncated)
     }
 
     @Test
@@ -109,11 +126,42 @@ class ContentPaginatorTest {
         )
         assertEquals(1, result.pages)
         assertTrue(result.errors.any { it.contains("不受支持") })
+        assertTrue(result.truncated)
     }
 
     @Test
-    fun sameHostIgnoresWwwPrefix() {
-        assertTrue(ContentPaginator.sameHost("https://www.s.com/a", "https://s.com/b"))
+    fun stopsWhenAccumulatedResponseBytesExceedLimit() = runBlocking {
+        var requested = 0
+        val oversized = "x".repeat(ContentPaginator.MAX_TOTAL_CONTENT_BYTES / 2 + 1)
+        val result = ContentPaginator.collect(
+            firstUrl = "https://s.com/1.html",
+            fetch = { requested++; oversized },
+            parse = { _, url ->
+                page("ok", if (url.endsWith("1.html")) "https://s.com/2.html" else null)
+            },
+        )
+        // The second response must be fetched before its actual byte size can be checked.
+        assertEquals(2, requested)
+        assertEquals(1, result.pages)
+        assertTrue(result.truncated)
+        assertTrue(result.errors.any { it.contains("上限") })
+    }
+
+    @Test(expected = kotlinx.coroutines.CancellationException::class)
+    fun propagatesCoroutineCancellation(): Unit {
+        runBlocking {
+            ContentPaginator.collect(
+                firstUrl = "https://s.com/1.html",
+                fetch = { throw kotlinx.coroutines.CancellationException("cancelled") },
+                parse = { _, _ -> page("unused", null) },
+            )
+        }
+    }
+
+    @Test
+    fun sameHostRequiresExactHostname() {
+        assertFalse(ContentPaginator.sameHost("https://www.s.com/a", "https://s.com/b"))
+        assertTrue(ContentPaginator.sameHost("https://s.com/a", "https://s.com/b"))
         assertFalse(ContentPaginator.sameHost("https://s.com/a", "https://t.com/b"))
         assertFalse(ContentPaginator.sameHost("not a url", "https://s.com/b"))
     }

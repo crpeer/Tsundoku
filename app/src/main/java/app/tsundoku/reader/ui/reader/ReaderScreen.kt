@@ -119,6 +119,7 @@ import app.tsundoku.reader.domain.model.Chapter
 import app.tsundoku.reader.ui.common.appViewModel
 import app.tsundoku.reader.ui.theme.applySystemBarColors
 import app.tsundoku.reader.ui.theme.findActivity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -300,6 +301,11 @@ class ReaderViewModel(
             val target = (if (initialChapter >= 0) initialChapter else current.lastChapterIndex)
                 .coerceIn(0, list.size - 1)
             _index.value = target
+            // An explicitly requested chapter (for example from book details)
+            // starts at offset zero. Normal resume must retain the saved offset.
+            if (initialChapter >= 0) {
+                container.persistReaderProgress(current.id, target, 0)
+            }
             loadChapter(target)
         }
     }
@@ -309,6 +315,13 @@ class ReaderViewModel(
         if (total == 0) return
         val clamped = target.coerceIn(0, total - 1)
         if (clamped == _index.value) return
+        // Persist the newly selected chapter separately. Debounced scroll saves
+        // update only the offset and can no longer roll this index back.
+        saveJob?.cancel()
+        // A shared application-scoped writer orders selections across reader
+        // instances and ignores obsolete queued writes.
+        container.persistReaderProgress(bookId, clamped, 0)
+        currentOffset = 0
         _index.value = clamped
         loadChapter(clamped)
     }
@@ -331,12 +344,9 @@ class ReaderViewModel(
     }
 
     fun savePdfPage(page: Int) {
-        viewModelScope.launch {
-            val current = book.value ?: return@launch
-            if (current.lastChapterIndex != page) {
-                container.library.updateProgress(current.id, page)
-            }
-        }
+        // PDF page writes use the same ordered application-scoped writer as
+        // chapter navigation, so an older page cannot win a race.
+        container.persistReaderProgress(bookId, page, 0)
     }
 
     /**
@@ -350,27 +360,39 @@ class ReaderViewModel(
         saveJob?.cancel()
         saveJob = viewModelScope.launch {
             delay(POSITION_DEBOUNCE_MS)
-            persistPosition(chapterIndex, offset)
+            container.persistReaderProgress(bookId, chapterIndex, offset)
         }
     }
 
     /** 退出阅读器时立即落盘（不等防抖）。 */
     suspend fun flushPosition() {
-        saveJob?.cancel()
-        persistPosition(_index.value, currentOffset)
-        container.meta.sync(bookId)
+        // PDF pages are persisted by savePdfPage(); currentOffset belongs to the
+        // HTML reader and would otherwise overwrite the PDF page index with zero.
+        if (book.value?.format != null && book.value?.format != BookFormat.PDF) {
+            saveJob?.cancel()
+            container.persistReaderProgress(bookId, _index.value, currentOffset)
+        }
+        container.awaitReaderProgress(bookId)
+        syncMetadataSafely()
     }
 
-    private suspend fun persistPosition(chapterIndex: Int, offset: Int) {
-        val current = book.value ?: return
-        container.library.updatePosition(current.id, chapterIndex, offset)
+    private suspend fun syncMetadataSafely() {
+        try {
+            container.meta.sync(bookId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            // Metadata is a secondary copy. A write failure must be visible, but
+            // must not crash reader exit or undo a successful database operation.
+            _message.value = "元数据同步失败：${error.message ?: error.javaClass.simpleName}"
+        }
     }
 
     private fun markRead(chapterIndex: Int) {
         val current = book.value ?: return
         viewModelScope.launch {
             container.library.markRead(current.id, chapterIndex, true)
-            container.meta.sync(current.id)
+            syncMetadataSafely()
         }
     }
 
@@ -381,13 +403,16 @@ class ReaderViewModel(
 
     override fun onCleared() {
         super.onCleared()
-        // viewModelScope 已经在取消，用应用级作用域保证最后一次写入。
-        val chapterIndex = _index.value
-        val offset = currentOffset
+        // Enqueue HTML position synchronously before launching the await, so a
+        // newly opened reader cannot be overtaken by this ViewModel's exit write.
+        if (book.value?.format != null && book.value?.format != BookFormat.PDF) {
+            container.persistReaderProgress(bookId, _index.value, currentOffset)
+        }
+        // PDF page progress is already in the shared writer; both formats wait
+        // for the latest per-book write before refreshing the metadata copy.
         container.appScope.launch {
-            val current = book.value ?: return@launch
-            container.library.updatePosition(current.id, chapterIndex, offset)
-            container.meta.sync(current.id)
+            container.awaitReaderProgress(bookId)
+            syncMetadataSafely()
         }
     }
 
@@ -707,7 +732,6 @@ class ReaderViewModel(
             _initialOffset.value = currentOffset
             _initialRatio.value = pendingRatio
             pendingRatio = -1f
-            container.library.updateProgress(current.id, index, currentOffset)
             refreshAnnotations()
 
             val stored = chapter.content
@@ -1448,11 +1472,17 @@ private fun AnnotationsSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onJump(item.chapterIndex) }
+                        .clickable(enabled = item.chapterIndex >= 0) {
+                            onJump(item.chapterIndex)
+                        }
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
                     Text(
-                        text = item.chapterTitle.ifBlank { "第 ${item.chapterIndex + 1} 章" },
+                        text = if (item.chapterIndex < 0) {
+                            "${item.chapterTitle.ifBlank { "原章节" }}（原章节已删除）"
+                        } else {
+                            item.chapterTitle.ifBlank { "第 ${item.chapterIndex + 1} 章" }
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

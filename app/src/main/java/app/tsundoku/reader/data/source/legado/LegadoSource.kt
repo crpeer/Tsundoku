@@ -17,6 +17,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import org.jsoup.nodes.Element
+import com.google.re2j.Pattern
 import java.net.URLEncoder
 
 /**
@@ -25,6 +26,15 @@ import java.net.URLEncoder
  * 只覆盖纯 HTML 站点（无登录、无 JS 注入）。`@js:` 类规则会让该字段为空，
  * 这时搜索/目录结果为空，UI 会提示换一个书源。
  */
+private fun sourceTypeLabel(type: Int): String = when (type) {
+    0 -> "小说"
+    1 -> "漫画"
+    2 -> "听书"
+    3 -> "音乐"
+    4 -> "影视"
+    else -> "未知类型($type)"
+}
+
 class LegadoSource(
     override val info: BookSourceInfo,
     private val config: LegadoSourceConfig,
@@ -35,9 +45,18 @@ class LegadoSource(
     private val headers: Map<String, String> by lazy { parseHeader(config.header) }
 
     override val supportsSearch: Boolean
-        get() = config.searchUrl.isNotBlank() &&
+        get() = config.sourceType == NOVEL_SOURCE_TYPE &&
+            config.searchUrl.isNotBlank() &&
             hasUsableRule(config.search.bookList) &&
             (!containsScript(config.searchUrl) || hasJs)
+
+    private fun ensureSupportedType() {
+        if (config.sourceType != NOVEL_SOURCE_TYPE) {
+            throw SourceException(
+                "该 Legado 来源类型为${sourceTypeLabel(config.sourceType)}，当前版本只支持小说书源",
+            )
+        }
+    }
 
     private val hasJs: Boolean get() = js !== LegadoJs.Noop
 
@@ -45,6 +64,7 @@ class LegadoSource(
     private val origin: String = config.baseUrl.substringBefore("##").substringBefore('#').trim().trimEnd('/')
 
     override suspend fun search(query: String, page: Int): List<SearchItem> {
+        ensureSupportedType()
         val rule = config.search
         if (config.searchUrl.isBlank() || !hasUsableRule(rule.bookList)) {
             throw SourceException("该书源未提供搜索规则")
@@ -88,6 +108,7 @@ class LegadoSource(
     }
 
     override suspend fun browse(url: String?, page: Int): List<SearchItem> {
+        ensureSupportedType()
         val target = url?.takeIf { it.isNotBlank() } ?: return emptyList()
         if (containsScript(target) && !hasJs) throw SourceException("该书源的发现地址使用了 JS，当前版本暂不支持")
         if (page > 1 && !hasPagePlaceholder(target)) return emptyList()
@@ -256,6 +277,7 @@ class LegadoSource(
     }
 
     override suspend fun details(url: String): BookDetails {
+        ensureSupportedType()
         val (html, fetchUrl) = fetchHtml(url)
         val doc = RuleParser.parse(html, fetchUrl)
         val base = doc.baseUri().ifBlank { fetchUrl }
@@ -299,6 +321,7 @@ class LegadoSource(
     }
 
     override suspend fun chapters(bookUrl: String): List<ChapterItem> {
+        ensureSupportedType()
         val rule = config.toc
         if (rule.chapterList.isBlank()) throw SourceException("该书源未提供目录规则")
         if (!hasUsableRule(rule.chapterList)) {
@@ -354,6 +377,7 @@ class LegadoSource(
     }
 
     override suspend fun content(chapterUrl: String): String {
+        ensureSupportedType()
         val rule = config.content
         if (!hasUsableRule(rule.content)) {
             throw SourceException("该书源正文规则使用了 JS，当前版本暂不支持")
@@ -364,6 +388,9 @@ class LegadoSource(
             fetch = { url -> fetchHtml(url).first },
             parse = { html, url -> parseContentPage(html, url, rule) },
         )
+        if (result.truncated || result.errors.isNotEmpty()) {
+            throw SourceException(result.errors.firstOrNull() ?: "正文分页未完整加载，已停止缓存")
+        }
         val html = applyReplaceRegex(rule.replaceRegex, result.html)
         if (html.isBlank()) {
             throw SourceException(result.errors.firstOrNull() ?: "正文为空")
@@ -530,7 +557,17 @@ class LegadoSource(
         val pattern = pieces.first().trim()
         if (pattern.isEmpty()) return html
         val replacement = pieces.getOrElse(1) { "" }
-        return runCatching { Regex(pattern).replace(html, replacement) }.getOrDefault(html)
+        require(pattern.length <= MAX_REGEX_PATTERN_CHARS) {
+            "书源正文正则过长（上限 $MAX_REGEX_PATTERN_CHARS 字符）"
+        }
+        require(html.length <= MAX_REGEX_INPUT_CHARS) {
+            "书源正文正则处理内容过大（上限 $MAX_REGEX_INPUT_CHARS 字符）"
+        }
+        return try {
+            Pattern.compile(pattern).matcher(html).replaceAll(replacement)
+        } catch (error: RuntimeException) {
+            throw SourceException("书源正文正则无效或使用了暂不支持的语法：${error.message}", error)
+        }
     }
 
     /** 支持内置占位符，并用受限 JS 求值其它 `{{表达式}}`。 */
@@ -609,6 +646,9 @@ class LegadoSource(
     }
 
     private companion object {
+        const val NOVEL_SOURCE_TYPE = 0
         const val MAX_TOC_PAGES = 50
+        const val MAX_REGEX_PATTERN_CHARS = 4_096
+        const val MAX_REGEX_INPUT_CHARS = 16 * 1024 * 1024
     }
 }

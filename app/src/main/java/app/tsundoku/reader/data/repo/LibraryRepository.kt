@@ -1,5 +1,7 @@
 package app.tsundoku.reader.data.repo
 
+import app.tsundoku.reader.data.local.AnnotationDao
+import app.tsundoku.reader.data.local.BookmarkDao
 import app.tsundoku.reader.data.local.BookDao
 import app.tsundoku.reader.data.local.BookEntity
 import app.tsundoku.reader.data.local.ChapterDao
@@ -17,6 +19,8 @@ import kotlinx.coroutines.flow.map
 class LibraryRepository(
     private val bookDao: BookDao,
     private val chapterDao: ChapterDao,
+    private val annotationDao: AnnotationDao? = null,
+    private val bookmarkDao: BookmarkDao? = null,
     /** 事务执行器：由 AppContainer 注入 Room 的 withTransaction。 */
     private val transaction: suspend (suspend () -> Unit) -> Unit = { block -> block() },
 ) {
@@ -76,11 +80,15 @@ class LibraryRepository(
      */
     suspend fun syncChapters(bookId: Long, remote: List<ChapterItem>): ChapterMerge.Result? {
         if (remote.isEmpty()) return null
-        val book = bookDao.getBook(bookId) ?: return null
-        val local = chapterDao.getChapters(bookId)
-        val merged = ChapterMerge.merge(bookId, local, remote, book.lastChapterIndex)
-
+        var result: ChapterMerge.Result? = null
         transaction {
+            // Read, merge, and apply under the same transaction. Otherwise two
+            // overlapping refreshes can calculate mappings from the same stale
+            // catalog and the later transaction can remap notes a second time.
+            val book = bookDao.getBook(bookId) ?: return@transaction
+            val local = chapterDao.getChapters(bookId)
+            val merged = ChapterMerge.merge(bookId, local, remote, book.lastChapterIndex)
+            result = merged
             chapterDao.deleteForBook(bookId)
             chapterDao.insertAll(merged.chapters)
             bookDao.updateProgress(
@@ -89,8 +97,40 @@ class LibraryRepository(
                 index = merged.progressIndex,
                 offset = book.lastPositionOffset,
             )
+            // Keep user annotations/bookmarks attached to the same matched chapter
+            // when the remote table inserts, removes, or reorders chapters.
+            annotationDao?.getForBook(bookId)?.forEach { item ->
+                // Keep notes from removed chapters, but detach them from the new
+                // chapter occupying the same numeric index.
+                val newIndex = merged.indexMapping[item.chapterIndex]
+                val targetIndex = newIndex ?: -1
+                val targetTitle = if (newIndex == null) item.chapterTitle else {
+                    merged.chapters.getOrNull(newIndex)?.title ?: item.chapterTitle
+                }
+                if (targetIndex != item.chapterIndex || targetTitle != item.chapterTitle) {
+                    annotationDao.update(item.copy(
+                        chapterIndex = targetIndex,
+                        chapterTitle = targetTitle,
+                    ))
+                }
+            }
+            bookmarkDao?.getForBook(bookId)?.forEach { item ->
+                // -1 means the original chapter no longer exists; retain the
+                // bookmark in the list without making it jump to an unrelated chapter.
+                val newIndex = merged.indexMapping[item.chapterIndex]
+                val targetIndex = newIndex ?: -1
+                val targetTitle = if (newIndex == null) item.chapterTitle else {
+                    merged.chapters.getOrNull(newIndex)?.title ?: item.chapterTitle
+                }
+                if (targetIndex != item.chapterIndex || targetTitle != item.chapterTitle) {
+                    bookmarkDao.update(item.copy(
+                        chapterIndex = targetIndex,
+                        chapterTitle = targetTitle,
+                    ))
+                }
+            }
         }
-        return merged
+        return result
     }
 
     suspend fun dropChaptersFrom(bookId: Long, fromIndex: Int) = chapterDao.deleteFrom(bookId, fromIndex)
@@ -100,7 +140,7 @@ class LibraryRepository(
 
     /** 只更新章节内位置，不动章节索引（滚动/翻页时高频调用）。 */
     suspend fun updatePosition(bookId: Long, chapterIndex: Int, offset: Int) =
-        bookDao.updateProgress(bookId, System.currentTimeMillis(), chapterIndex, offset)
+        bookDao.updatePositionOffset(bookId, chapterIndex, System.currentTimeMillis(), offset)
 
     suspend fun markRead(bookId: Long, chapterIndex: Int, read: Boolean) =
         chapterDao.setRead(bookId, chapterIndex, read)

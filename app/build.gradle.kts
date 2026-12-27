@@ -137,6 +137,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.datastore.preferences)
     implementation(libs.rhino)
+    // Linear-time regular expressions prevent catastrophic backtracking in imported source rules.
+    implementation("com.google.re2j:re2j:1.8")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")

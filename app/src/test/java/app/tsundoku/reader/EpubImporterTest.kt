@@ -186,6 +186,21 @@ class EpubImporterTest {
     }
 
     @Test
+    fun plusSignInManifestHrefIsPreserved() = runBlocking {
+        val epub = epubWith(
+            title = "Real Title",
+            chapters = mapOf(
+                "OEBPS/chapter+one.xhtml" to
+                    "<html><head><title>Chapter One</title></head><body><p>x</p></body></html>",
+            ),
+        )
+        val dest = temp.newFolder("dest-plus")
+        val result = EpubImporter().extract(epub, dest)
+        assertEquals(1, result.chapters.size)
+        assertTrue(File(result.chapters.single().path).exists())
+    }
+
+    @Test
     fun numericTitleFallsBackToFileName() = runBlocking {
         val epub = epubWith(title = "12345")
         val dest = temp.newFolder("dest-title")

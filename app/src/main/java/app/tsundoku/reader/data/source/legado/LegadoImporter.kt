@@ -48,7 +48,9 @@ class LegadoImporter(private val sourceDao: SourceDao) {
                     name = candidate.name,
                     type = "LEGADO",
                     lang = "zh",
-                    enabled = true,
+                    // Keep non-novel sources imported for future support, but do not
+                    // activate them in the novel-only adapter.
+                    enabled = candidate.sourceType == 0,
                     config = candidate.configJson,
                     iconUrl = SourceIconResolver.faviconUrl(candidate.baseUrl),
                     addedAt = System.currentTimeMillis(),

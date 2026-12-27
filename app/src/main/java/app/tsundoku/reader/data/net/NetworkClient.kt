@@ -3,6 +3,7 @@ package app.tsundoku.reader.data.net
 import app.tsundoku.reader.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -10,6 +11,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Cookie
 import okhttp3.CookieJar
+import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType
@@ -21,6 +23,11 @@ import okhttp3.Response
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.net.ProtocolException
+import java.net.UnknownHostException
 import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -36,11 +43,115 @@ import kotlin.coroutines.resumeWithException
  */
 class NetworkClient(
     private val minHostIntervalMs: Long = 150L,
-    cookieJar: CookieJar = MemoryCookieJar(),
+    private val cookieJar: CookieJar = MemoryCookieJar(),
+    private val cookieScopeId: Long? = null,
+    private val configuredSourceHost: String? = null,
+    private val sharedHostGates: ConcurrentHashMap<String, Any> = ConcurrentHashMap(),
 ) {
 
-    private val cookieJar: CookieJar = cookieJar
-    private val hostGates = ConcurrentHashMap<String, HostGate>()
+    // Shared across source-scoped clients so importing many sources cannot bypass
+    // the per-host request interval by creating a new adapter/client instance.
+    private val hostGates = sharedHostGates
+
+    /** Creates a client whose CookieJar reads and writes only this source's partition. */
+    fun forSource(sourceId: Long, configuredBaseUrl: String? = null): NetworkClient {
+        val configuredHost = runCatching {
+            configuredBaseUrl?.toHttpUrlOrNull()?.host?.lowercase()
+        }.getOrNull()
+        return NetworkClient(minHostIntervalMs, cookieJar, sourceId, configuredHost, hostGates)
+    }
+
+    private val sourceDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val addresses = Dns.SYSTEM.lookup(hostname)
+            if (addresses.any(::isNonPublicAddress)) {
+                throw UnknownHostException("书源请求被安全策略拦截：目标主机解析到本地或保留地址")
+            }
+            return addresses
+        }
+    }
+
+    private fun isNonPublicAddress(address: InetAddress): Boolean {
+        if (address.isAnyLocalAddress || address.isLoopbackAddress ||
+            address.isLinkLocalAddress || address.isSiteLocalAddress ||
+            address.isMulticastAddress
+        ) return true
+        val bytes = address.address
+        if (address is Inet4Address) {
+            val first = bytes[0].toInt() and 0xff
+            val second = bytes[1].toInt() and 0xff
+            return first == 0 || first == 10 || first == 127 ||
+                (first == 100 && second in 64..127) ||
+                (first == 169 && second == 254) ||
+                (first == 172 && second in 16..31) ||
+                (first == 192 && second == 0) ||
+                (first == 192 && second == 168) ||
+                (first == 198 && second in 18..19) ||
+                first >= 224
+        }
+        if (address is Inet6Address) {
+            // IPv4-mapped IPv6 can otherwise disguise loopback/private IPv4 targets.
+            val mappedIpv4 = bytes.take(10).all { it == 0.toByte() } &&
+                bytes[10] == 0xff.toByte() && bytes[11] == 0xff.toByte()
+            if (mappedIpv4) {
+                return isNonPublicAddress(InetAddress.getByAddress(bytes.copyOfRange(12, 16)))
+            }
+            val first = bytes[0].toInt() and 0xff
+            val second = bytes[1].toInt() and 0xff
+            val documentationAddress = first == 0x20 && second == 0x01 &&
+                bytes[2] == 0x0d.toByte() && bytes[3] == 0xb8.toByte()
+            return (first and 0xfe) == 0xfc || documentationAddress // ULA / RFC 3849
+        }
+        return false
+    }
+
+    /**
+     * OkHttp bypasses Dns.lookup() for IP-literal URLs. Validate literals at the
+     * network-exchange boundary as well, which also runs for redirect follow-ups.
+     */
+    private fun isNonPublicIpLiteral(host: String): Boolean {
+        val isIpv6Literal = ':' in host
+        val isIpv4Literal = host.contains('.') && host.all { it.isDigit() || it == '.' }
+        if (!isIpv6Literal && !isIpv4Literal) return false
+
+        val address = try {
+            InetAddress.getByName(host)
+        } catch (error: Exception) {
+            throw UnknownHostException("书源请求被安全策略拦截：无效的 IP 字面量")
+        }
+        if (isNonPublicAddress(address)) {
+            throw UnknownHostException("书源请求被安全策略拦截：目标主机解析到本地或保留地址")
+        }
+        return true
+    }
+
+    private val scopedCookieJar = object : CookieJar {
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            if (!isAllowedCookieHost(url)) return
+            val appJar = cookieJar as? AppCookieJar
+            if (cookieScopeId != null && appJar != null) {
+                appJar.saveFromResponse(cookieScopeId, url, cookies)
+            } else {
+                cookieJar.saveFromResponse(url, cookies)
+            }
+        }
+
+        override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            if (!isAllowedCookieHost(url)) return emptyList()
+            val appJar = cookieJar as? AppCookieJar
+            return if (cookieScopeId != null && appJar != null) {
+                appJar.loadForRequest(cookieScopeId, url)
+            } else {
+                cookieJar.loadForRequest(url)
+            }
+        }
+    }
+
+    // A source partition may contain cookies for several hosts over time. Only
+    // the immutable configured source host is allowed to read/write its cookies,
+    // including during OkHttp's automatic redirect handling.
+    private fun isAllowedCookieHost(url: HttpUrl): Boolean =
+        cookieScopeId == null || configuredSourceHost?.equals(url.host, ignoreCase = true) == true
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -48,7 +159,76 @@ class NetworkClient(
         .writeTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
-        .cookieJar(cookieJar)
+        .dns(if (cookieScopeId != null) sourceDns else Dns.SYSTEM)
+        .apply {
+            if (cookieScopeId != null) {
+                // Disable OkHttp's internal redirect loop; the application interceptor
+                // below must inspect each Location before the next connection is opened.
+                followRedirects(false)
+                followSslRedirects(false)
+                // Use an application interceptor so IP literals are rejected before
+                // ConnectInterceptor opens a socket. Redirects are handled here
+                // manually so every follow-up URL is checked before connecting.
+                addInterceptor { chain ->
+                    var request = chain.request()
+                    var redirectCount = 0
+                    while (true) {
+                        isNonPublicIpLiteral(request.url.host)
+                        val response = chain.proceed(request)
+                        val location = if (response.code in REDIRECT_CODES) {
+                            response.header("Location")
+                        } else {
+                            null
+                        }
+                        if (location.isNullOrBlank()) {
+                            return@addInterceptor response
+                        }
+                        if (redirectCount++ >= MAX_REDIRECTS) {
+                            response.close()
+                            throw ProtocolException("Too many redirects: ${request.url}")
+                        }
+                        val nextUrl = request.url.resolve(location)
+                        if (nextUrl == null || nextUrl.scheme !in setOf("http", "https")) {
+                            return@addInterceptor response
+                        }
+
+                        val crossOrigin = request.url.scheme != nextUrl.scheme ||
+                            request.url.host != nextUrl.host ||
+                            request.url.port != nextUrl.port
+                        val switchToGet = response.code in REDIRECT_TO_GET_CODES &&
+                            !request.method.equals("HEAD", ignoreCase = true)
+                        val nextRequest = request.newBuilder()
+                            .url(nextUrl)
+                            .removeHeader("Host")
+                            .apply {
+                                if (switchToGet) {
+                                    method("GET", null)
+                                    removeHeader("Content-Length")
+                                    removeHeader("Transfer-Encoding")
+                                    removeHeader("Content-Type")
+                                }
+                                if (crossOrigin) {
+                                    removeHeader("Authorization")
+                                    removeHeader("Proxy-Authorization")
+                                    removeHeader("Cookie")
+                                }
+                            }
+                            .build()
+                        response.close()
+                        request = nextRequest
+                    }
+                    @Suppress("UNREACHABLE_CODE")
+                    error("unreachable")
+                }
+            }
+        }
+        .cookieJar(scopedCookieJar)
+        .build()
+
+    // Used for cross-host JavaScript bridge requests: redirects must not expose
+    // cookies belonging to unrelated sites in the shared application jar.
+    private val cookieIsolatedClient = client.newBuilder()
+        .cookieJar(CookieJar.NO_COOKIES)
         .build()
 
     suspend fun get(
@@ -77,10 +257,16 @@ class NetworkClient(
         headers: Map<String, String> = emptyMap(),
         body: String? = null,
         charset: String? = null,
+        includeCookies: Boolean = true,
     ): String {
+        // The JS bridge is synchronous, but it must obey the same per-host interval
+        // as coroutine-based source requests.
+        runBlocking { rateLimit(url) }
         val request = buildRequest(url, method, headers, body)
-        val call = client.newCall(request)
-        call.timeout().timeout(8, TimeUnit.SECONDS)
+        val call = (if (includeCookies) client else cookieIsolatedClient).newCall(request)
+        // JS evaluation has a 3.2s hard deadline; keep blocking bridge I/O shorter
+        // so timed-out scripts cannot occupy both shared JS workers for 8 seconds.
+        call.timeout().timeout(2, TimeUnit.SECONDS)
         call.execute().use { response ->
             if (!response.isSuccessful) throw HttpStatusException(response.code, url)
             val responseBody = response.body ?: return ""
@@ -95,21 +281,24 @@ class NetworkClient(
 
     fun importCookies(url: String, cookieHeader: String) {
         val httpUrl = url.toHttpUrlOrNull() ?: return
-        (cookieJar as? AppCookieJar)?.importCookieHeader(httpUrl, cookieHeader)
+        val appJar = cookieJar as? AppCookieJar ?: return
+        if (cookieScopeId != null) appJar.importCookieHeader(cookieScopeId, httpUrl, cookieHeader)
+        else appJar.importCookieHeader(httpUrl, cookieHeader)
     }
 
     fun cookiesFor(url: String): List<Cookie> {
         val httpUrl = url.toHttpUrlOrNull() ?: return emptyList()
-        return cookieJar.loadForRequest(httpUrl)
+        return scopedCookieJar.loadForRequest(httpUrl)
     }
 
     fun cookieHeader(url: String): String {
         val httpUrl = url.toHttpUrlOrNull() ?: return ""
-        return cookieJar.loadForRequest(httpUrl).joinToString("; ") { "${it.name}=${it.value}" }
+        return scopedCookieJar.loadForRequest(httpUrl).joinToString("; ") { "${it.name}=${it.value}" }
     }
 
     fun clearCookies() {
-        (cookieJar as? AppCookieJar)?.clearAll()
+        val appJar = cookieJar as? AppCookieJar ?: return
+        if (cookieScopeId != null) appJar.clear(cookieScopeId) else appJar.clearAll()
     }
 
     private fun buildRequest(
@@ -179,7 +368,7 @@ class NetworkClient(
     private suspend fun rateLimit(url: String) {
         if (minHostIntervalMs <= 0L) return
         val host = runCatching { url.toHttpUrlOrNull()?.host }.getOrNull() ?: return
-        val gate = hostGates.computeIfAbsent(host) { HostGate() }
+        val gate = hostGates.computeIfAbsent(host) { HostGate() } as HostGate
         gate.mutex.withLock {
             val now = System.nanoTime()
             val waitNanos = minHostIntervalMs * 1_000_000L - (now - gate.lastRequestNanos)
@@ -314,26 +503,37 @@ class NetworkClient(
     }
 
     private class MemoryCookieJar : AppCookieJar {
-        private val cookies = CopyOnWriteArrayList<Cookie>()
+        private val cookies = ConcurrentHashMap<Long, CopyOnWriteArrayList<Cookie>>()
 
-        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) =
+            saveFromResponse(0L, url, cookies)
+
+        override fun saveFromResponse(sourceId: Long, url: HttpUrl, cookies: List<Cookie>) {
+            val partition = cookiesForScope(sourceId)
             val now = System.currentTimeMillis()
-            this.cookies.removeAll { existing -> existing.expiresAt < now }
+            partition.removeAll { it.persistent && it.expiresAt < now }
             for (cookie in cookies) {
-                this.cookies.removeAll {
+                partition.removeAll {
                     it.name == cookie.name && it.domain == cookie.domain && it.path == cookie.path
                 }
-                if (cookie.expiresAt >= now) this.cookies += cookie
+                if (!cookie.persistent || cookie.expiresAt >= now) partition += cookie
             }
         }
 
-        override fun loadForRequest(url: HttpUrl): List<Cookie> {
+        override fun loadForRequest(url: HttpUrl): List<Cookie> =
+            loadForRequest(0L, url)
+
+        override fun loadForRequest(sourceId: Long, url: HttpUrl): List<Cookie> {
+            val partition = cookiesForScope(sourceId)
             val now = System.currentTimeMillis()
-            cookies.removeAll { it.expiresAt < now }
-            return cookies.filter { it.matches(url) }
+            partition.removeAll { it.persistent && it.expiresAt < now }
+            return partition.filter { it.matches(url) }
         }
 
-        override fun importCookieHeader(url: HttpUrl, header: String) {
+        override fun importCookieHeader(url: HttpUrl, header: String) =
+            importCookieHeader(0L, url, header)
+
+        override fun importCookieHeader(sourceId: Long, url: HttpUrl, header: String) {
             for (part in header.split(';')) {
                 val pair = part.trim()
                 val separator = pair.indexOf('=')
@@ -343,16 +543,19 @@ class NetworkClient(
                 val cookie = runCatching {
                     Cookie.Builder().name(name).value(value).domain(url.host).path("/").build()
                 }.getOrNull() ?: continue
-                cookies.removeAll { it.name == cookie.name && it.domain == cookie.domain && it.path == cookie.path }
-                cookies += cookie
+                val partition = cookiesForScope(sourceId)
+                partition.removeAll { it.name == cookie.name && it.domain == cookie.domain && it.path == cookie.path }
+                partition += cookie
             }
         }
 
         override fun cookiesFor(url: HttpUrl): List<Cookie> = loadForRequest(url)
+        override fun cookiesFor(sourceId: Long, url: HttpUrl): List<Cookie> = loadForRequest(sourceId, url)
+        override fun clear(sourceId: Long) { cookies.remove(sourceId) }
+        override fun clearAll() { cookies.clear() }
 
-        override fun clearAll() {
-            cookies.clear()
-        }
+        private fun cookiesForScope(sourceId: Long): CopyOnWriteArrayList<Cookie> =
+            cookies.computeIfAbsent(sourceId) { CopyOnWriteArrayList() }
     }
 
     class HttpStatusException(val code: Int, val url: String) : IOException("HTTP $code: $url")
@@ -361,6 +564,9 @@ class NetworkClient(
         const val MAX_TEXT_BYTES = 16L * 1024 * 1024
         const val MAX_DOWNLOAD_BYTES = 512L * 1024 * 1024
         const val DEFAULT_RETRIES = 2
+        private const val MAX_REDIRECTS = 20
+        private val REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)
+        private val REDIRECT_TO_GET_CODES = setOf(300, 301, 302, 303)
 
         val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 " +

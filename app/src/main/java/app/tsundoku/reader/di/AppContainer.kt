@@ -31,9 +31,16 @@ import app.tsundoku.reader.domain.model.SourceConfigs
 import app.tsundoku.reader.domain.model.SourceType
 import kotlinx.serialization.encodeToString
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 手写依赖容器。比 Hilt/Koin 更轻，编译更快，也更容易看懂。
@@ -72,9 +79,47 @@ class AppContainer(private val app: Application) {
     /** 应用级作用域：ViewModel 被销毁后仍能完成最后一次落盘。 */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    // Shared across reader ViewModels so delayed writes from a previous screen
+    // cannot overwrite a newer chapter/page selection for the same book.
+    private val readerProgressGenerations = ConcurrentHashMap<Long, AtomicLong>()
+    private val readerProgressMutexes = ConcurrentHashMap<Long, Mutex>()
+    private val readerProgressJobs = ConcurrentHashMap<Long, Job>()
+    private val readerProgressLock = Any()
+
+    fun persistReaderProgress(bookId: Long, chapterIndex: Int, offset: Int = 0) {
+        synchronized(readerProgressLock) {
+            val generation = readerProgressGenerations
+                .computeIfAbsent(bookId) { AtomicLong() }
+                .incrementAndGet()
+            // Register before starting: otherwise a fast coroutine can complete,
+            // or a concurrent caller can replace the job, before the map is updated.
+            val job = appScope.launch(start = CoroutineStart.LAZY) {
+                val mutex = readerProgressMutexes.computeIfAbsent(bookId) { Mutex() }
+                mutex.withLock {
+                    if (readerProgressGenerations[bookId]?.get() == generation) {
+                        library.updateProgress(bookId, chapterIndex, offset)
+                    }
+                }
+            }
+            readerProgressJobs[bookId] = job
+            job.start()
+        }
+    }
+
+    suspend fun awaitReaderProgress(bookId: Long) {
+        while (true) {
+            val job = synchronized(readerProgressLock) { readerProgressJobs[bookId] } ?: return
+            job.join()
+            val isLatest = synchronized(readerProgressLock) { readerProgressJobs[bookId] === job }
+            if (isLatest) return
+        }
+    }
+
     val library = LibraryRepository(
-        database.bookDao(),
-        database.chapterDao(),
+        bookDao = database.bookDao(),
+        chapterDao = database.chapterDao(),
+        annotationDao = database.annotationDao(),
+        bookmarkDao = database.bookmarkDao(),
         transaction = { block -> database.withTransaction { block() } },
     )
     val sourceSwitch = SourceSwitchRepository(
@@ -84,7 +129,9 @@ class AppContainer(private val app: Application) {
         bookmarkDao = database.bookmarkDao(),
         transaction = { block -> database.withTransaction { block() } },
     )
-    val sources = SourceManager(database.sourceDao(), network) { RhinoLegadoJs(network) }
+    val sources = SourceManager(database.sourceDao(), network) { sourceNetwork ->
+        RhinoLegadoJs(sourceNetwork)
+    }
     val settings = SettingsRepository(app)
     val updateHistory = UpdatesHistoryStore(app)
     val storage = BookStorage(app)

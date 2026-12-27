@@ -21,6 +21,7 @@ class SourceLoginInfoTest {
         """.trimIndent()
         val page = SourceLoginInfo.resolve(source(config))
         assertEquals("https://example.com/user/login", page.url)
+        assertEquals(setOf("example.com"), page.allowedCookieHosts)
         assertEquals("https://example.com/", page.headers["Referer"])
         assertEquals("zh-CN", page.headers["Accept-Language"])
         assertFalse(page.headers.containsKey("Cookie"))
@@ -30,6 +31,7 @@ class SourceLoginInfoTest {
     fun fallsBackToSiteRootWhenNoLoginUrl() {
         val page = SourceLoginInfo.resolve(source("""{"bookSourceUrl":"https://example.com##标签"}"""))
         assertEquals("https://example.com", page.url)
+        assertEquals(setOf("example.com"), page.allowedCookieHosts)
         assertTrue(page.headers.isEmpty())
     }
 

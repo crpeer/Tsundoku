@@ -80,6 +80,80 @@ class NetworkClientTest {
     }
 
     @Test
+    fun sourceCookieScopesAreIsolatedAndClearedIndependently() {
+        val shared = NetworkClient(minHostIntervalMs = 0)
+        val sourceA = shared.forSource(101L, "https://example.com")
+        val sourceB = shared.forSource(202L, "https://example.com")
+        val url = "https://example.com/books/1"
+
+        sourceA.importCookies("https://example.com/login", "session=source-a")
+        assertTrue(sourceA.cookieHeader(url).contains("session=source-a"))
+        assertTrue(sourceB.cookieHeader(url).isEmpty())
+
+        sourceB.importCookies("https://example.com/login", "session=source-b")
+        assertTrue(sourceB.cookieHeader(url).contains("session=source-b"))
+        assertTrue(sourceA.cookieHeader(url).contains("session=source-a"))
+
+        sourceA.clearCookies()
+        assertTrue(sourceA.cookiesFor(url).isEmpty())
+        assertTrue(sourceB.cookieHeader(url).contains("session=source-b"))
+    }
+
+    @Test
+    fun sourceClientBlocksPrivateNetworkTargetsEvenWhenConfiguredAsOrigin() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val url = server.url("/private").toString()
+            val unconfigured = NetworkClient(minHostIntervalMs = 0).forSource(301L)
+            try {
+                unconfigured.get(url, retries = 0)
+                fail("Expected private target to be blocked")
+            } catch (error: IOException) {
+                assertTrue(error.message.orEmpty().contains("本地或保留地址"))
+            }
+
+            // A source must not grant itself LAN access simply by configuring a
+            // loopback/private URL as its own origin.
+            val configuredAsPrivateOrigin = NetworkClient(minHostIntervalMs = 0)
+                .forSource(302L, server.url("/").toString())
+            try {
+                configuredAsPrivateOrigin.get(url, retries = 0)
+                fail("Expected configured private origin to remain blocked")
+            } catch (error: IOException) {
+                assertTrue(error.message.orEmpty().contains("本地或保留地址"))
+            }
+            assertEquals(0, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun sourceClientBlocksPrivateIpLiteralWithoutCallingDns() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val ipLiteralUrl = server.url("/private")
+                .newBuilder()
+                .host("127.0.0.1")
+                .build()
+                .toString()
+            val source = NetworkClient(minHostIntervalMs = 0).forSource(303L)
+
+            try {
+                source.get(ipLiteralUrl, retries = 0)
+                fail("Expected private IP-literal target to be blocked")
+            } catch (error: IOException) {
+                assertTrue(error.message.orEmpty().contains("本地或保留地址"))
+            }
+            assertEquals(0, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
     fun cancellingCoroutineCancelsUnderlyingHttpCall() = runBlocking {
         val server = MockWebServer()
         server.start()

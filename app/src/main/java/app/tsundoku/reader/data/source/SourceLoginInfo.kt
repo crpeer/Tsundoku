@@ -11,6 +11,8 @@ import kotlinx.serialization.json.jsonObject
 data class SourceLoginPage(
     val url: String?,
     val headers: Map<String, String> = emptyMap(),
+    /** Hosts from the source origin and configured login URL that may contribute cookies. */
+    val allowedCookieHosts: Set<String> = emptySet(),
 )
 
 /** 从来源配置中取登录页地址和请求头；登录由应用内 WebView 完成。 */
@@ -35,7 +37,14 @@ object SourceLoginInfo {
             ?.let { RuleParser.resolveUrl(it, baseUrl) }
             ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
         val headers = parseHeaders(obj?.string("header"))
-        return SourceLoginPage(url = login ?: baseUrl, headers = headers)
+        val allowedHosts = listOfNotNull(baseUrl, login)
+            .mapNotNull { runCatching { java.net.URI(it).host?.lowercase() }.getOrNull() }
+            .toSet()
+        return SourceLoginPage(
+            url = login ?: baseUrl,
+            headers = headers,
+            allowedCookieHosts = allowedHosts,
+        )
     }
 
     private fun parseHeaders(raw: String?): Map<String, String> {

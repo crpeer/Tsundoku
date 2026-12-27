@@ -16,6 +16,7 @@ import app.tsundoku.reader.data.storage.MetadataSyncer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 
 /**
@@ -54,12 +55,13 @@ class BackupService(
         }
         payload.settings?.let { settings.replaceReaderSettings(it) }
         settings.replaceBookReaderSettings(
+            restoredBookIds.values.toSet(),
             payload.bookSettings.mapNotNull { (oldBookId, value) ->
                 restoredBookIds[oldBookId]?.let { it to value }
             }.toMap(),
         )
         for (bookId in restoredBookIds.values) {
-            meta.sync(bookId)
+            meta.syncAfterCommit(bookId)
         }
         payload.toSummary()
     }
@@ -107,7 +109,12 @@ class BackupService(
                         idx = chapter.idx,
                         title = chapter.title,
                         url = chapter.url,
-                        content = chapter.content,
+                        // EPUB chapter content stores an extracted absolute path.
+                        // Never restore a stale path as if it were chapter HTML.
+                        content = chapter.content?.takeIf { content ->
+                            !book.format.equals("EPUB", ignoreCase = true) ||
+                                !looksLikeLocalPath(content) || localFileExists(content)
+                        },
                         read = chapter.read,
                         updatedAt = chapter.updatedAt,
                     )
@@ -208,14 +215,19 @@ class BackupService(
                 } else {
                     null
                 }
+            // A backup does not contain original local book files. If its absolute
+            // paths belong to another device, retain a valid local copy already present
+            // in this installation rather than replacing it with a dead path.
+            val restoredUrl = preserveExistingPath(backup.url, match?.url)
+            val restoredCoverPath = backup.coverPath?.let { preserveExistingPath(it, match?.coverPath) }
             val entity = BookEntity(
                 id = match?.id ?: 0,
                 title = backup.title,
                 author = backup.author,
-                coverPath = backup.coverPath,
+                coverPath = restoredCoverPath,
                 coverUrl = backup.coverUrl,
                 sourceId = sourceId,
-                url = backup.url,
+                url = restoredUrl,
                 description = backup.description,
                 format = backup.format,
                 inLibrary = backup.inLibrary,
@@ -237,15 +249,30 @@ class BackupService(
             existingBooks.removeAll { it.id == bookId }
             existingBooks += entity.copy(id = bookId)
 
+            val existingChapters = if (match != null) chapterDao.getChapters(bookId) else emptyList()
+            val existingChapterByUrl = existingChapters.filter { it.url.isNotBlank() }.associateBy { it.url }
+            val existingChapterByIndex = existingChapters.associateBy { it.idx }
             chapterDao.deleteForBook(bookId)
             chapterDao.insertAll(
                 backup.chapters.map { chapter ->
+                    val backupContent = chapter.content?.takeIf { value ->
+                        !backup.format.equals("EPUB", ignoreCase = true) ||
+                            !looksLikeLocalPath(value) || localFileExists(value)
+                    }
+                    val existingContent = (
+                        existingChapterByUrl[chapter.url]?.content
+                            ?: existingChapterByIndex[chapter.idx]?.content
+                        )?.takeIf { value ->
+                            !looksLikeLocalPath(value) || localFileExists(value)
+                        }
                     ChapterEntity(
                         bookId = bookId,
                         idx = chapter.idx,
                         title = chapter.title,
                         url = chapter.url,
-                        content = chapter.content,
+                        // Prefer the backup cache when valid; otherwise retain a valid
+                        // chapter file already present on this device before replacing rows.
+                        content = backupContent ?: existingContent,
                         read = chapter.read,
                         updatedAt = chapter.updatedAt,
                     )
@@ -293,6 +320,37 @@ class BackupService(
         }
         return restoredIds
     }
+
+    private fun preserveExistingPath(backupPath: String, currentPath: String?): String {
+        if (!isStoragePath(backupPath) || storagePathExists(backupPath)) return backupPath
+        return currentPath?.takeIf { isStoragePath(it) && storagePathExists(it) } ?: backupPath
+    }
+
+    private fun isStoragePath(value: String): Boolean =
+        looksLikeLocalPath(value) || value.startsWith("content://")
+
+    private fun looksLikeLocalPath(value: String): Boolean =
+        value.startsWith("/") || value.startsWith("file://")
+
+    private fun storagePathExists(value: String): Boolean =
+        if (value.startsWith("content://")) {
+            runCatching {
+                context.contentResolver.query(
+                    Uri.parse(value),
+                    arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID),
+                    null,
+                    null,
+                    null,
+                )?.use { it.moveToFirst() } ?: false
+            }.getOrDefault(false)
+        } else {
+            localFileExists(value)
+        }
+
+    private fun localFileExists(value: String): Boolean = runCatching {
+        val path = if (value.startsWith("file://")) Uri.parse(value).path ?: return@runCatching false else value
+        File(path).exists()
+    }.getOrDefault(false)
 
     private fun BackupPayload.toSummary(): BackupSummary = BackupSummary(
         sources = sources.size,
