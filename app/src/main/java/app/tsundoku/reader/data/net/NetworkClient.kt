@@ -60,12 +60,14 @@ class NetworkClient(
         return NetworkClient(minHostIntervalMs, cookieJar, sourceId, trustedHost, hostGates)
     }
 
-    private val sourceDns = Dns { hostname ->
-        val addresses = Dns.SYSTEM.lookup(hostname)
-        if (hostname.lowercase() != trustedPrivateHost && addresses.any(::isNonPublicAddress)) {
-            throw UnknownHostException("书源请求被安全策略拦截：目标主机解析到本地或保留地址")
+    private val sourceDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val addresses = Dns.SYSTEM.lookup(hostname)
+            if (hostname.lowercase() != trustedPrivateHost && addresses.any(::isNonPublicAddress)) {
+                throw UnknownHostException("书源请求被安全策略拦截：目标主机解析到本地或保留地址")
+            }
+            return addresses
         }
-        addresses
     }
 
     private fun isNonPublicAddress(address: InetAddress): Boolean {
