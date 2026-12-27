@@ -61,8 +61,8 @@ interface BookDao {
     @Query("UPDATE books SET lastReadAt = :at, lastChapterIndex = :index, lastPositionOffset = :offset WHERE id = :id")
     suspend fun updateProgress(id: Long, at: Long, index: Int, offset: Int)
 
-    @Query("UPDATE books SET lastReadAt = :at, lastPositionOffset = :offset WHERE id = :id")
-    suspend fun updatePositionOffset(id: Long, at: Long, offset: Int)
+    @Query("UPDATE books SET lastReadAt = :at, lastPositionOffset = :offset WHERE id = :id AND lastChapterIndex = :chapterIndex")
+    suspend fun updatePositionOffset(id: Long, chapterIndex: Int, at: Long, offset: Int)
 
     @Query("UPDATE books SET inLibrary = :inLibrary WHERE id = :id")
     suspend fun setInLibrary(id: Long, inLibrary: Boolean)
