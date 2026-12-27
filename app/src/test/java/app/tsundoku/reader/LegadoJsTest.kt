@@ -45,6 +45,15 @@ class LegadoJsTest {
     }
 
     @Test
+    fun javaVariablesPersistWithinOneRuntimeButDoNotCrossRuntimeInstances() {
+        val first = RhinoLegadoJs(NetworkClient(minHostIntervalMs = 0))
+        val second = RhinoLegadoJs(NetworkClient(minHostIntervalMs = 0))
+
+        assertEquals("source-a", first.evaluate("java.put('token', 'source-a'); return java.get('token')"))
+        assertEquals("undefined", second.evaluate("return java.get('token')"))
+    }
+
+    @Test
     fun noopEngineDoesNotExecuteScripts() {
         assertNull(LegadoJs.Noop.evaluate("return 'x'"))
         assertTrue(LegadoJs.Noop.getVariable("missing") == null)
