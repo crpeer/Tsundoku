@@ -130,6 +130,30 @@ class NetworkClientTest {
     }
 
     @Test
+    fun sourceClientBlocksPrivateIpLiteralWithoutCallingDns() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val ipLiteralUrl = server.url("/private")
+                .newBuilder()
+                .host("127.0.0.1")
+                .build()
+                .toString()
+            val source = NetworkClient(minHostIntervalMs = 0).forSource(303L)
+
+            try {
+                source.get(ipLiteralUrl, retries = 0)
+                fail("Expected private IP-literal target to be blocked")
+            } catch (error: IOException) {
+                assertTrue(error.message.orEmpty().contains("本地或保留地址"))
+            }
+            assertEquals(0, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
     fun cancellingCoroutineCancelsUnderlyingHttpCall() = runBlocking {
         val server = MockWebServer()
         server.start()
