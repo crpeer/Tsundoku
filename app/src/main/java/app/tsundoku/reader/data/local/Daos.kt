@@ -207,6 +207,9 @@ interface AnnotationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: AnnotationEntity)
 
+    @Update
+    suspend fun update(entity: AnnotationEntity)
+
     @Query("UPDATE annotations SET note = :note, color = :color, updatedAt = :at WHERE id = :id")
     suspend fun updateNote(id: String, note: String?, color: Int, at: Long)
 
@@ -231,6 +234,9 @@ interface BookmarkDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: BookmarkEntity)
+
+    @Update
+    suspend fun update(entity: BookmarkEntity)
 
     @Query("DELETE FROM bookmarks WHERE id = :id")
     suspend fun delete(id: String)
