@@ -100,6 +100,29 @@ class NetworkClientTest {
     }
 
     @Test
+    fun sourceClientBlocksPrivateNetworkTargetsUnlessConfiguredOriginIsTrusted() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val url = server.url("/private").toString()
+            val blocked = NetworkClient(minHostIntervalMs = 0).forSource(301L)
+            try {
+                blocked.get(url, retries = 0)
+                fail("Expected private target to be blocked")
+            } catch (error: IOException) {
+                assertTrue(error.message.orEmpty().contains("本地或保留地址"))
+            }
+
+            server.enqueue(MockResponse().setBody("trusted"))
+            val trusted = NetworkClient(minHostIntervalMs = 0)
+                .forSource(302L, server.url("/").toString())
+            assertEquals("trusted", trusted.get(url, retries = 0))
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
     fun cancellingCoroutineCancelsUnderlyingHttpCall() = runBlocking {
         val server = MockWebServer()
         server.start()
