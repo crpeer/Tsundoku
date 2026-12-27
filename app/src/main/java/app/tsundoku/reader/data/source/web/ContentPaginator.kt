@@ -13,7 +13,7 @@ import kotlinx.coroutines.CancellationException
  * - 只跟随 http/https，且默认要求与起始页同主机（不跨域）
  * - URL 去重（防 A→B→A 死循环）
  * - 最大页数上限
- * - 单页失败不影响已抓到的内容（记一条错误后停止）
+ * - 任一分页步骤失败都会标记为不完整；调用方不得把部分正文当作完整章节缓存
  */
 object ContentPaginator {
 
