@@ -106,6 +106,7 @@ class NetworkClient(
 
     private val scopedCookieJar = object : CookieJar {
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            if (!isAllowedCookieHost(url)) return
             val appJar = cookieJar as? AppCookieJar
             if (cookieScopeId != null && appJar != null) {
                 appJar.saveFromResponse(cookieScopeId, url, cookies)
@@ -115,6 +116,7 @@ class NetworkClient(
         }
 
         override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            if (!isAllowedCookieHost(url)) return emptyList()
             val appJar = cookieJar as? AppCookieJar
             return if (cookieScopeId != null && appJar != null) {
                 appJar.loadForRequest(cookieScopeId, url)
@@ -123,6 +125,12 @@ class NetworkClient(
             }
         }
     }
+
+    // A source partition may contain cookies for several hosts over time. Only
+    // the immutable configured source host is allowed to read/write its cookies,
+    // including during OkHttp's automatic redirect handling.
+    private fun isAllowedCookieHost(url: HttpUrl): Boolean =
+        cookieScopeId == null || trustedPrivateHost?.equals(url.host, ignoreCase = true) == true
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
