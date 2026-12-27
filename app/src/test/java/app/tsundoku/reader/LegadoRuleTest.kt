@@ -23,6 +23,28 @@ import org.junit.Test
 class LegadoRuleTest {
 
     @Test
+    fun regexUsesLinearTimeEngineAndRejectsUnsupportedLookbehind() {
+        val source = "a".repeat(100_000) + "b"
+        val result = LegadoRule.value(
+            root = org.jsoup.Jsoup.parse("<p>${source}</p>"),
+            rule = "p@text##^(a+)+$##x",
+            baseUrl = "https://example.com",
+        )
+        assertEquals(source, result)
+
+        try {
+            LegadoRule.value(
+                root = org.jsoup.Jsoup.parse("<p>abc</p>"),
+                rule = "p@text##(?<=a)b##x",
+                baseUrl = "https://example.com",
+            )
+            fail("Expected unsupported lookbehind to be reported")
+        } catch (error: IllegalArgumentException) {
+            assertTrue(error.message.orEmpty().contains("暂不支持"))
+        }
+    }
+
+    @Test
     fun supportsXPathAndCssPrefix() {
         val doc = Jsoup.parse(
             """<div class="list"><a href="/one">One</a><a href="/two">Two</a></div>""",
