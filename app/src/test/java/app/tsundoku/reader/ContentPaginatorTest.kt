@@ -43,6 +43,7 @@ class ContentPaginatorTest {
         )
         assertEquals(2, result.pages)
         assertEquals("<p>一</p><p>二</p>", result.html)
+        assertTrue(result.truncated)
     }
 
     @Test
