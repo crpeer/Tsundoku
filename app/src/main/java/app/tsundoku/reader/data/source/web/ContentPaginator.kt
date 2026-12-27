@@ -87,6 +87,8 @@ object ContentPaginator {
 
             val parsed = try {
                 parse(pageHtml, current)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 errors += "第 ${pages + 1} 页解析失败：${error.message}"
                 ParsedPage("", null)
