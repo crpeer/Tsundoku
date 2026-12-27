@@ -1,6 +1,7 @@
 package app.tsundoku.reader.data.source.web
 
 import java.net.URI
+import kotlinx.coroutines.CancellationException
 
 /**
  * 章节内的「正文分页」抓取。
@@ -17,6 +18,7 @@ import java.net.URI
 object ContentPaginator {
 
     const val DEFAULT_MAX_PAGES = 8
+    const val MAX_TOTAL_CONTENT_BYTES = 16 * 1024 * 1024
 
     data class ParsedPage(val html: String, val nextUrl: String?)
 
@@ -45,6 +47,7 @@ object ContentPaginator {
         val errors = mutableListOf<String>()
         var current = firstUrl
         var pages = 0
+        var totalBytes = 0
         var truncated = false
 
         while (true) {
@@ -64,7 +67,9 @@ object ContentPaginator {
 
             val pageHtml = try {
                 fetch(current)
-            } catch (error: Throwable) {
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
                 errors += "第 ${pages + 1} 页加载失败：${error.message ?: error.javaClass.simpleName}"
                 break
             }
@@ -72,8 +77,17 @@ object ContentPaginator {
                 errors += "第 ${pages + 1} 页内容为空"
                 break
             }
+            val pageBytes = pageHtml.toByteArray(Charsets.UTF_8).size
+            if (pageBytes > MAX_TOTAL_CONTENT_BYTES - totalBytes) {
+                errors += "正文分页累计内容超过 ${MAX_TOTAL_CONTENT_BYTES / (1024 * 1024)} MB 上限，已停止加载"
+                truncated = true
+                break
+            }
+            totalBytes += pageBytes
 
-            val parsed = runCatching { parse(pageHtml, current) }.getOrElse { error ->
+            val parsed = try {
+                parse(pageHtml, current)
+            } catch (error: Exception) {
                 errors += "第 ${pages + 1} 页解析失败：${error.message}"
                 ParsedPage("", null)
             }
