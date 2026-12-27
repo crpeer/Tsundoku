@@ -366,7 +366,7 @@ class ReaderViewModel(
     suspend fun flushPosition() {
         // PDF pages are persisted by savePdfPage(); currentOffset belongs to the
         // HTML reader and would otherwise overwrite the PDF page index with zero.
-        if (book.value?.format != BookFormat.PDF) {
+        if (book.value?.format != null && book.value?.format != BookFormat.PDF) {
             saveJob?.cancel()
             container.persistReaderProgress(bookId, _index.value, currentOffset)
         }
@@ -403,7 +403,7 @@ class ReaderViewModel(
         super.onCleared()
         // Enqueue HTML position synchronously before launching the await, so a
         // newly opened reader cannot be overtaken by this ViewModel's exit write.
-        if (book.value?.format != BookFormat.PDF) {
+        if (book.value?.format != null && book.value?.format != BookFormat.PDF) {
             container.persistReaderProgress(bookId, _index.value, currentOffset)
         }
         // PDF page progress is already in the shared writer; both formats wait
