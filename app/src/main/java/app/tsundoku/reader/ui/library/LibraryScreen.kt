@@ -71,6 +71,7 @@ import app.tsundoku.reader.ui.common.CoverImage
 import app.tsundoku.reader.ui.common.EmptyState
 import app.tsundoku.reader.ui.common.ProgressLine
 import app.tsundoku.reader.ui.common.appViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -144,7 +145,18 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
 
     fun remove(book: Book, keepMeta: Boolean) {
         viewModelScope.launch {
-            if (keepMeta) container.meta.keepFor(book) else container.meta.discardFor(book)
+            try {
+                if (keepMeta) container.meta.keepFor(book) else container.meta.discardFor(book)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                message.value = if (keepMeta) {
+                    "无法保存《${book.title}》的阅读进度与批注，已取消移除：${error.message}"
+                } else {
+                    "无法清理《${book.title}》的元数据，已取消移除：${error.message}"
+                }
+                return@launch
+            }
             container.library.delete(book.id)
             message.value = if (keepMeta) {
                 "已移除《${book.title}》，进度与批注已存成 meta.json"
@@ -169,8 +181,14 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
                 coverPath = coverRef,
                 description = book.description,
             )
-            container.meta.sync(book.id)
-            message.value = "已更新封面"
+            try {
+                container.meta.sync(book.id)
+                message.value = "已更新封面"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                message.value = "封面已更新，但元数据同步失败：${error.message}"
+            }
         }
     }
 
