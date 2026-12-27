@@ -301,9 +301,11 @@ class ReaderViewModel(
             val target = (if (initialChapter >= 0) initialChapter else current.lastChapterIndex)
                 .coerceIn(0, list.size - 1)
             _index.value = target
-            // Opening a chapter directly (for example from book details) must
-            // persist its selection even if the ViewModel is cleared mid-load.
-            container.persistReaderProgress(current.id, target, 0)
+            // An explicitly requested chapter (for example from book details)
+            // starts at offset zero. Normal resume must retain the saved offset.
+            if (initialChapter >= 0) {
+                container.persistReaderProgress(current.id, target, 0)
+            }
             loadChapter(target)
         }
     }
