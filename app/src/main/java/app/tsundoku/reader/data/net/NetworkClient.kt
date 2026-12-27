@@ -104,6 +104,26 @@ class NetworkClient(
         return false
     }
 
+    /**
+     * OkHttp bypasses Dns.lookup() for IP-literal URLs. Validate literals at the
+     * network-exchange boundary as well, which also runs for redirect follow-ups.
+     */
+    private fun isNonPublicIpLiteral(host: String): Boolean {
+        val isIpv6Literal = ':' in host
+        val isIpv4Literal = host.contains('.') && host.all { it.isDigit() || it == '.' }
+        if (!isIpv6Literal && !isIpv4Literal) return false
+
+        val address = try {
+            InetAddress.getByName(host)
+        } catch (error: Exception) {
+            throw UnknownHostException("书源请求被安全策略拦截：无效的 IP 字面量")
+        }
+        if (isNonPublicAddress(address)) {
+            throw UnknownHostException("书源请求被安全策略拦截：目标主机解析到本地或保留地址")
+        }
+        return true
+    }
+
     private val scopedCookieJar = object : CookieJar {
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
             if (!isAllowedCookieHost(url)) return
@@ -139,6 +159,14 @@ class NetworkClient(
         .followRedirects(true)
         .followSslRedirects(true)
         .dns(if (cookieScopeId != null) sourceDns else Dns.SYSTEM)
+        .apply {
+            if (cookieScopeId != null) {
+                addNetworkInterceptor { chain ->
+                    isNonPublicIpLiteral(chain.request().url.host)
+                    chain.proceed(chain.request())
+                }
+            }
+        }
         .cookieJar(scopedCookieJar)
         .build()
 
