@@ -432,7 +432,7 @@ object LegadoRule {
         // such as look-behind/backreferences that cannot be evaluated safely.
         return try {
             Pattern.compile(pattern).matcher(raw).replaceAll(replacement)
-        } catch (error: IllegalArgumentException) {
+        } catch (error: RuntimeException) {
             throw IllegalArgumentException("书源正则无效或使用了暂不支持的语法：${error.message}", error)
         }
     }
