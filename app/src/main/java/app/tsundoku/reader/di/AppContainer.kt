@@ -73,8 +73,10 @@ class AppContainer(private val app: Application) {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val library = LibraryRepository(
-        database.bookDao(),
-        database.chapterDao(),
+        bookDao = database.bookDao(),
+        chapterDao = database.chapterDao(),
+        annotationDao = database.annotationDao(),
+        bookmarkDao = database.bookmarkDao(),
         transaction = { block -> database.withTransaction { block() } },
     )
     val sourceSwitch = SourceSwitchRepository(
