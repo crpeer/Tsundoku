@@ -79,6 +79,22 @@ class ChapterMergeTest {
     }
 
     @Test
+    fun mapsOldChapterIndexesAfterReorder() {
+        val local = listOf(
+            local(0, "A", "https://s/0"),
+            local(1, "B", "https://s/1"),
+            local(2, "C", "https://s/2"),
+        )
+        val reordered = listOf(
+            ChapterItem("C", "https://s/2", 0),
+            ChapterItem("A", "https://s/0", 1),
+            ChapterItem("B", "https://s/1", 2),
+        )
+        val result = ChapterMerge.merge(1, local, reordered, previousIndex = 0)
+        assertEquals(mapOf(0 to 1, 1 to 2, 2 to 0), result.indexMapping)
+    }
+
+    @Test
     fun removedRemoteChaptersAreDropped() {
         val local = listOf(
             local(0, "A", "https://s/0"),
