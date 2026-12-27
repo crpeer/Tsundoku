@@ -17,6 +17,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import org.jsoup.nodes.Element
+import com.google.re2j.Pattern
 import java.net.URLEncoder
 
 /**
@@ -530,7 +531,17 @@ class LegadoSource(
         val pattern = pieces.first().trim()
         if (pattern.isEmpty()) return html
         val replacement = pieces.getOrElse(1) { "" }
-        return runCatching { Regex(pattern).replace(html, replacement) }.getOrDefault(html)
+        require(pattern.length <= MAX_REGEX_PATTERN_CHARS) {
+            "书源正文正则过长（上限 $MAX_REGEX_PATTERN_CHARS 字符）"
+        }
+        require(html.length <= MAX_REGEX_INPUT_CHARS) {
+            "书源正文正则处理内容过大（上限 $MAX_REGEX_INPUT_CHARS 字符）"
+        }
+        return try {
+            Pattern.compile(pattern).matcher(html).replaceAll(replacement)
+        } catch (error: IllegalArgumentException) {
+            throw SourceException("书源正文正则无效或使用了暂不支持的语法：${error.message}", error)
+        }
     }
 
     /** 支持内置占位符，并用受限 JS 求值其它 `{{表达式}}`。 */
@@ -610,5 +621,7 @@ class LegadoSource(
 
     private companion object {
         const val MAX_TOC_PAGES = 50
+        const val MAX_REGEX_PATTERN_CHARS = 4_096
+        const val MAX_REGEX_INPUT_CHARS = 16 * 1024 * 1024
     }
 }
