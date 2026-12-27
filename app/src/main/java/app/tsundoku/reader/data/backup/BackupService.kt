@@ -250,7 +250,8 @@ class BackupService(
             existingBooks += entity.copy(id = bookId)
 
             val existingChapters = if (match != null) chapterDao.getChapters(bookId) else emptyList()
-            val existingChapterByUrl = existingChapters.associateBy { it.url }
+            val existingChapterByUrl = existingChapters.filter { it.url.isNotBlank() }.associateBy { it.url }
+            val existingChapterByIndex = existingChapters.associateBy { it.idx }
             chapterDao.deleteForBook(bookId)
             chapterDao.insertAll(
                 backup.chapters.map { chapter ->
@@ -258,9 +259,12 @@ class BackupService(
                         !backup.format.equals("EPUB", ignoreCase = true) ||
                             !looksLikeLocalPath(value) || localFileExists(value)
                     }
-                    val existingContent = existingChapterByUrl[chapter.url]?.content?.takeIf { value ->
-                        !looksLikeLocalPath(value) || localFileExists(value)
-                    }
+                    val existingContent = (
+                        existingChapterByUrl[chapter.url]?.content
+                            ?: existingChapterByIndex[chapter.idx]?.content
+                        )?.takeIf { value ->
+                            !looksLikeLocalPath(value) || localFileExists(value)
+                        }
                     ChapterEntity(
                         bookId = bookId,
                         idx = chapter.idx,
