@@ -113,6 +113,9 @@ class ChapterMergeTest {
         assertEquals(1, explicit.removed)
         assertEquals("cached-2", explicit.chapters[1].content)
         assertEquals(1, explicit.progressIndex)
+        // The deleted chapter has no mapping; its annotations/bookmarks must be detached,
+        // not silently reassigned to the new chapter now occupying index 1.
+        assertEquals(mapOf(0 to 0, 2 to 1), explicit.indexMapping)
 
         assertEquals(2, result.chapters.size)
     }
