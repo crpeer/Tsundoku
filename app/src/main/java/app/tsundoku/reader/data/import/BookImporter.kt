@@ -36,7 +36,7 @@ class BookImporter(
         val temp = File(context.cacheDir, "import-${UUID.randomUUID()}-$name")
         try {
             context.contentResolver.openInputStream(uri)?.use { input ->
-                temp.outputStream().use { output -> input.copyTo(output) }
+                temp.outputStream().use { output -> copyLimited(input, output, MAX_IMPORT_BYTES) }
             } ?: throw IOException("无法读取所选文件")
             importFile(temp, name)
         } finally {
@@ -45,6 +45,9 @@ class BookImporter(
     }
 
     suspend fun importFile(file: File, name: String): Long = withContext(Dispatchers.IO) {
+        if (!file.isFile || file.length() > MAX_IMPORT_BYTES) {
+            throw IOException("导入文件不存在或超过 ${MAX_IMPORT_BYTES / (1024 * 1024)} MB 上限")
+        }
         val safeName = sanitize(name)
         val title = safeName.substringBeforeLast('.', safeName)
         val location = storage.createBookFolder(title)
@@ -241,6 +244,28 @@ class BookImporter(
             ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
     }.getOrNull()
 
+    private fun copyLimited(
+        input: java.io.InputStream,
+        output: java.io.OutputStream,
+        maxBytes: Long,
+    ) {
+        val buffer = ByteArray(32 * 1024)
+        var copied = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read == -1) break
+            copied += read
+            if (copied > maxBytes) {
+                throw IOException("导入文件超过 ${maxBytes / (1024 * 1024)} MB 上限")
+            }
+            output.write(buffer, 0, read)
+        }
+    }
+
     private fun sanitize(name: String): String =
         name.replace(Regex("[\\\\/:*?\"<>|\\n\\r]"), "_").trim().ifBlank { "未命名书籍.txt" }
+
+    companion object {
+        const val MAX_IMPORT_BYTES = 512L * 1024 * 1024
+    }
 }
