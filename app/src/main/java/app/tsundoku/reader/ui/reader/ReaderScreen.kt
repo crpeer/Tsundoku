@@ -119,6 +119,7 @@ import app.tsundoku.reader.domain.model.Chapter
 import app.tsundoku.reader.ui.common.appViewModel
 import app.tsundoku.reader.ui.theme.applySystemBarColors
 import app.tsundoku.reader.ui.theme.findActivity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -367,7 +368,7 @@ class ReaderViewModel(
         // HTML reader and would otherwise overwrite the PDF page index with zero.
         if (book.value?.format == BookFormat.PDF) {
             container.awaitReaderProgress(bookId)
-            container.meta.sync(bookId)
+            syncMetadataSafely()
             return
         }
         saveJob?.cancel()
@@ -380,11 +381,23 @@ class ReaderViewModel(
         container.library.updatePosition(current.id, chapterIndex, offset)
     }
 
+    private suspend fun syncMetadataSafely() {
+        try {
+            container.meta.sync(bookId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            // Metadata is a secondary copy. A write failure must be visible, but
+            // must not crash reader exit or undo a successful database operation.
+            _message.value = "元数据同步失败：${error.message ?: error.javaClass.simpleName}"
+        }
+    }
+
     private fun markRead(chapterIndex: Int) {
         val current = book.value ?: return
         viewModelScope.launch {
             container.library.markRead(current.id, chapterIndex, true)
-            container.meta.sync(current.id)
+            syncMetadataSafely()
         }
     }
 
