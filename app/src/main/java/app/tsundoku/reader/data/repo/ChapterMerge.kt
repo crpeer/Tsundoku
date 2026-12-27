@@ -76,9 +76,11 @@ object ChapterMerge {
                 ?: previousIndex.coerceIn(0, (merged.size - 1).coerceAtLeast(0))
         }
 
+        // Build the reverse lookup once. Searching the merged list for every old
+        // chapter is quadratic and can block the UI for large source catalogs.
+        val newIndexById = merged.mapIndexed { index, chapter -> chapter.id to index }.toMap()
         val indexMapping = local.mapNotNull { old ->
-            val newIndex = merged.indexOfFirst { it.id == old.id }
-            if (newIndex >= 0) old.idx to newIndex else null
+            newIndexById[old.id]?.let { newIndex -> old.idx to newIndex }
         }.toMap()
 
         return Result(merged, added, removed, progressIndex, indexMapping, renamed)
