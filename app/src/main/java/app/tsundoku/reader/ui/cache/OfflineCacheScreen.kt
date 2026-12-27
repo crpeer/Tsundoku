@@ -325,26 +325,6 @@ private fun BookCacheContent(
         modifier = modifier,
         contentPadding = PaddingValues(bottom = 32.dp),
     ) {
-        if (visibleTask != null) {
-            item(key = "book-task") {
-                CacheTaskCard(
-                    task = visibleTask,
-                    showBookTitle = false,
-                    onCancel = onCancel,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                )
-            }
-        }
-        if (otherBookRunning) {
-            item(key = "other-task") {
-                Text(
-                    "《${running?.bookTitle?.ifBlank { "另一本书" } ?: "另一本书"}》正在缓存中。同一时间只运行一个缓存任务，请等待完成或到全局缓存页取消。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
-        }
         item(key = "summary") {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -366,6 +346,28 @@ private fun BookCacheContent(
                     "正文按章节缓存，阅读时会优先读取本地缓存；清理缓存不会删除书架、进度、书签或批注。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        // 状态卡紧跟固定的首项摘要；否则任务开始时在列表顶部插入新项，LazyColumn 会继续
+        // 锚定原摘要，导致运行进度和失败详情被顶到屏幕外。
+        if (visibleTask != null) {
+            item(key = "book-task") {
+                CacheTaskCard(
+                    task = visibleTask,
+                    showBookTitle = false,
+                    onCancel = onCancel,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
+        }
+        if (otherBookRunning) {
+            item(key = "other-task") {
+                Text(
+                    "《${running?.bookTitle?.ifBlank { "另一本书" } ?: "另一本书"}》正在缓存中。同一时间只运行一个缓存任务，请等待完成或到全局缓存页取消。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
         }
