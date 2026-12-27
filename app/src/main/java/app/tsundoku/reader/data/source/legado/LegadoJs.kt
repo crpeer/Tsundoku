@@ -115,11 +115,15 @@ class RhinoLegadoJs(private val network: NetworkClient) : LegadoJs {
             val raw = args.firstOrNull()?.toString().orEmpty().trim()
             if (raw.isEmpty()) return@bind ""
             val url = absoluteUrl(raw.substringBefore(",{").trim(), baseUrl)
-            runCatching { network.requestBlocking(url) }.getOrDefault("")
+            // Preserve same-site source behavior, but never attach cookies from
+            // unrelated logged-in sites to a script-controlled cross-host request.
+            runCatching {
+                network.requestBlocking(url, includeCookies = sameHost(baseUrl, url))
+            }.getOrDefault("")
         }
         bind("getCookie") { args ->
             val url = absoluteUrl(args.firstOrNull()?.toString().orEmpty().trim(), baseUrl)
-            network.cookieHeader(url)
+            if (sameHost(baseUrl, url)) network.cookieHeader(url) else ""
         }
         bind("put") { args ->
             val key = args.getOrNull(0)?.toString().orEmpty()
@@ -144,6 +148,12 @@ class RhinoLegadoJs(private val network: NetworkClient) : LegadoJs {
         bind("md5Encode16") { args -> md5(args.firstOrNull()?.toString().orEmpty(), 16) }
         ScriptableObject.putProperty(scope, "java", javaObject)
     }
+
+    private fun sameHost(baseUrl: String, targetUrl: String): Boolean = runCatching {
+        val source = URI(baseUrl).host?.removePrefix("www.")?.lowercase()
+        val target = URI(targetUrl).host?.removePrefix("www.")?.lowercase()
+        source != null && source == target
+    }.getOrDefault(false)
 
     private fun absoluteUrl(raw: String, baseUrl: String): String {
         if (raw.startsWith("http://") || raw.startsWith("https://")) return raw
