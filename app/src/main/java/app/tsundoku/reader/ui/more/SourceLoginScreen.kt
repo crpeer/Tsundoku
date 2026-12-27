@@ -66,6 +66,7 @@ class SourceLoginViewModel(
         val url: String = "",
         val headers: Map<String, String> = emptyMap(),
         val cookieCount: Int = 0,
+        val allowedCookieHosts: Set<String> = emptySet(),
         val error: String? = null,
     )
 
@@ -94,6 +95,7 @@ class SourceLoginViewModel(
                     sourceName = info.name,
                     url = page.url,
                     headers = page.headers,
+                    allowedCookieHosts = page.allowedCookieHosts,
                     cookieCount = sourceNetwork.cookiesFor(page.url).size,
                 )
             }
@@ -108,15 +110,23 @@ class SourceLoginViewModel(
         } else {
             "https://$trimmed"
         }
+        val host = runCatching { java.net.URI(normalized).host?.lowercase() }.getOrNull()
         _state.update {
             it.copy(
                 url = normalized,
+                // Editing the login URL is an explicit trust decision for that host.
+                allowedCookieHosts = if (host == null) it.allowedCookieHosts else it.allowedCookieHosts + host,
                 cookieCount = sourceNetwork.cookiesFor(normalized).size,
             )
         }
     }
 
     fun onPageCookies(url: String, cookieHeader: String) {
+        val host = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull()
+        val allowed = _state.value.allowedCookieHosts
+        // Login pages can redirect to external identity providers. Do not import
+        // their cookies into this source unless the user explicitly added that host.
+        if (host == null || host !in allowed) return
         if (cookieHeader.isNotBlank()) sourceNetwork.importCookies(url, cookieHeader)
         val count = sourceNetwork.cookiesFor(url).size
         _state.update { it.copy(cookieCount = count) }
@@ -126,6 +136,39 @@ class SourceLoginViewModel(
         sourceNetwork.clearCookies()
         _state.update { it.copy(cookieCount = 0) }
     }
+}
+
+
+/**
+ * CookieManager does not expose a per-WebView or per-source store. Expire cookies
+ * visible to the current URL instead of globally clearing every WebView session.
+ */
+private fun clearVisibleCookiesForUrl(url: String) {
+    val manager = CookieManager.getInstance()
+    val uri = android.net.Uri.parse(url)
+    if (uri.host.isNullOrBlank()) return
+    val names = manager.getCookie(url).orEmpty()
+        .split(';')
+        .map { it.trim().substringBefore('=').trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+    val path = uri.path.orEmpty()
+    val paths = buildList {
+        add("/")
+        if (path.isNotBlank()) {
+            var current = path.substringBeforeLast('/', "").ifBlank { "/" }
+            while (current != "/") {
+                add(current)
+                current = current.substringBeforeLast('/', "").ifBlank { "/" }
+            }
+        }
+    }.distinct()
+    for (name in names) {
+        for (cookiePath in paths) {
+            manager.setCookie(url, "$name=; Max-Age=0; Path=$cookiePath")
+        }
+    }
+    manager.flush()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -223,7 +266,7 @@ fun SourceLoginScreen(
                                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                                 setBackgroundColor(Color.WHITE)
                                 CookieManager.getInstance().setAcceptCookie(true)
-                                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                                CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
                                 webChromeClient = WebChromeClient()
                                 webViewClient = object : WebViewClient() {
                                     override fun shouldOverrideUrlLoading(
@@ -304,12 +347,13 @@ fun SourceLoginScreen(
         AlertDialog(
             onDismissRequest = { showClear = false },
             title = { Text("清除登录状态") },
-            text = { Text("将清除所有已保存的站点 Cookie，需要重新登录相关书源。") },
+            text = { Text("将清除当前书源隔离保存的 Cookie，并清理当前登录页可见的站点 Cookie。") },
             confirmButton = {
                 TextButton(onClick = {
                     showClear = false
-                    CookieManager.getInstance().removeAllCookies(null)
-                    CookieManager.getInstance().flush()
+                    // WebView's CookieManager is process-wide. Avoid removeAllCookies(),
+                    // which would erase sessions belonging to every other site/source.
+                    clearVisibleCookiesForUrl(webViewRef?.url ?: state.url)
                     viewModel.clearCookies()
                 }) { Text("清除") }
             },
