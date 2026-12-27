@@ -1464,11 +1464,17 @@ private fun AnnotationsSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onJump(item.chapterIndex) }
+                        .clickable(enabled = item.chapterIndex >= 0) {
+                            onJump(item.chapterIndex)
+                        }
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
                     Text(
-                        text = item.chapterTitle.ifBlank { "第 ${item.chapterIndex + 1} 章" },
+                        text = if (item.chapterIndex < 0) {
+                            "${item.chapterTitle.ifBlank { "原章节" }}（原章节已删除）"
+                        } else {
+                            item.chapterTitle.ifBlank { "第 ${item.chapterIndex + 1} 章" }
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
