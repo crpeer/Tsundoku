@@ -65,7 +65,7 @@ class BookImporter(
             storage.deleteFolder(location)
             throw error
         }
-        syncer.sync(bookId)
+        syncer.syncAfterCommit(bookId)
         bookId
     }
 
@@ -106,7 +106,7 @@ class BookImporter(
             coverPath = storage.coverRef(location),
             description = null,
         )
-        syncer.sync(bookId)
+        syncer.syncAfterCommit(bookId)
         bookId
     }
 
