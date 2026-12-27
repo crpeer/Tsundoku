@@ -18,25 +18,25 @@ class MetadataSyncer(
     suspend fun sync(bookId: Long) = withContext(Dispatchers.IO) {
         val book = library.bookOnce(bookId) ?: return@withContext
         val chapters = library.chaptersOnce(bookId)
-        storage.writeMeta(
+        checkNotNull(storage.writeMeta(
             book = book,
             chapters = chapters,
             inBookDir = settings.metadataInBookDir(),
             annotations = annotations.annotationMetas(bookId),
             bookmarks = annotations.bookmarkMetas(bookId),
-        )
+        )) { "无法写入书籍元数据，已中止同步" }
     }
 
     /** 删除前把当前状态落盘，之后再删库记录。 */
     suspend fun keepFor(book: Book) = withContext(Dispatchers.IO) {
         val chapters = library.chaptersOnce(book.id)
-        storage.writeMeta(
+        checkNotNull(storage.writeMeta(
             book = book,
             chapters = chapters,
             inBookDir = settings.metadataInBookDir(),
             annotations = annotations.annotationMetas(book.id),
             bookmarks = annotations.bookmarkMetas(book.id),
-        )
+        )) { "无法保存阅读进度与批注，已中止删除" }
     }
 
     suspend fun discardFor(book: Book) = withContext(Dispatchers.IO) {
