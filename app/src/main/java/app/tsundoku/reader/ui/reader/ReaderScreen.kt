@@ -312,7 +312,9 @@ class ReaderViewModel(
         // Persist the newly selected chapter separately. Debounced scroll saves
         // update only the offset and can no longer roll this index back.
         saveJob?.cancel()
-        viewModelScope.launch {
+        // Chapter selection is durable navigation state: let the write finish even
+        // if the reader ViewModel is cleared immediately after navigation.
+        container.appScope.launch {
             val current = book.value ?: return@launch
             container.library.updateProgress(current.id, clamped, 0)
         }
@@ -339,7 +341,8 @@ class ReaderViewModel(
     }
 
     fun savePdfPage(page: Int) {
-        viewModelScope.launch {
+        // PDF page progress must survive a quick reader exit as well.
+        container.appScope.launch {
             val current = book.value ?: return@launch
             if (current.lastChapterIndex != page) {
                 container.library.updateProgress(current.id, page)
