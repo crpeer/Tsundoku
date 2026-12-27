@@ -309,12 +309,14 @@ class ReaderViewModel(
         if (total == 0) return
         val clamped = target.coerceIn(0, total - 1)
         if (clamped == _index.value) return
-        // Flush the previous chapter before changing the index. The debounced job
-        // captures its chapter index, so cancelling it without a flush loses progress.
-        val previousIndex = _index.value
-        val previousOffset = currentOffset
+        // Persist the newly selected chapter separately. Debounced scroll saves
+        // update only the offset and can no longer roll this index back.
         saveJob?.cancel()
-        viewModelScope.launch { persistPosition(previousIndex, previousOffset) }
+        viewModelScope.launch {
+            val current = book.value ?: return@launch
+            container.library.updateProgress(current.id, clamped, 0)
+        }
+        currentOffset = 0
         _index.value = clamped
         loadChapter(clamped)
     }
