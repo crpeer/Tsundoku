@@ -12,7 +12,9 @@ import java.net.URI
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 /** Legado 规则内的 JavaScript 求值器。 */
@@ -45,9 +47,18 @@ class RhinoLegadoJs(private val network: NetworkClient) : LegadoJs {
     override fun evaluate(script: String, variables: Map<String, String?>): String? {
         val code = script.trim()
         if (code.isEmpty() || code.length > MAX_SCRIPT_CHARS) return null
-        val future = sharedExecutor.submit<String?> { evaluateInternal(code, variables) }
+        // Do not let timed-out scripts accumulate an unbounded number of worker threads.
+        val future = try {
+            sharedExecutor.submit<String?> { evaluateInternal(code, variables) }
+        } catch (_: RejectedExecutionException) {
+            return null
+        }
         return try {
             future.get(MAX_EVAL_MILLIS, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            future.cancel(true)
+            Thread.currentThread().interrupt()
+            null
         } catch (_: Throwable) {
             future.cancel(true)
             null
@@ -187,9 +198,15 @@ class RhinoLegadoJs(private val network: NetworkClient) : LegadoJs {
     }
 
     private companion object {
-        val sharedExecutor = Executors.newCachedThreadPool { runnable ->
-            Thread(runnable, "legado-js").apply { isDaemon = true }
-        }
+        val sharedExecutor = ThreadPoolExecutor(
+            2,
+            2,
+            0L,
+            TimeUnit.MILLISECONDS,
+            ArrayBlockingQueue(16),
+            { runnable -> Thread(runnable, "legado-js").apply { isDaemon = true } },
+            ThreadPoolExecutor.AbortPolicy(),
+        )
         const val MAX_EVAL_NANOS = 3_000_000_000L
         const val MAX_EVAL_MILLIS = 3_200L
         const val MAX_SCRIPT_CHARS = 32_000
