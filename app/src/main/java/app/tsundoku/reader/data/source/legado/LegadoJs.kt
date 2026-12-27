@@ -12,6 +12,7 @@ import java.net.URI
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.FutureTask
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
@@ -48,23 +49,26 @@ class RhinoLegadoJs(private val network: NetworkClient) : LegadoJs {
         val code = script.trim()
         if (code.isEmpty() || code.length > MAX_SCRIPT_CHARS) return null
         // Do not let timed-out scripts accumulate an unbounded number of worker threads.
-        val future = try {
-            sharedExecutor.submit<String?> { evaluateInternal(code, variables) }
+        // Keep the concrete FutureTask reference: it is both Future and Runnable,
+        // which lets ThreadPoolExecutor.remove() remove a timed-out queued task.
+        val task = FutureTask<String?> { evaluateInternal(code, variables) }
+        try {
+            sharedExecutor.execute(task)
         } catch (_: RejectedExecutionException) {
             return null
         }
         return try {
-            future.get(MAX_EVAL_MILLIS, TimeUnit.MILLISECONDS)
+            task.get(MAX_EVAL_MILLIS, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
-            future.cancel(true)
-            sharedExecutor.remove(future)
+            task.cancel(true)
+            sharedExecutor.remove(task)
             Thread.currentThread().interrupt()
             null
         } catch (_: Throwable) {
-            future.cancel(true)
-            // FutureTask cancellation does not automatically remove a queued task.
+            task.cancel(true)
+            // Cancellation does not automatically remove a queued task.
             // Free the bounded queue slot immediately instead of waiting for a worker.
-            sharedExecutor.remove(future)
+            sharedExecutor.remove(task)
             null
         }
     }
