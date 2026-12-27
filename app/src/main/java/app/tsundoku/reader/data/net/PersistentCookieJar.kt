@@ -1,6 +1,9 @@
 package app.tsundoku.reader.data.net
 
 import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import app.tsundoku.reader.domain.model.SourceConfigs
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -8,6 +11,11 @@ import kotlinx.serialization.encodeToString
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -138,7 +146,14 @@ class PersistentCookieJar(context: Context) : AppCookieJar {
     }
 
     private fun load() {
-        val raw = prefs.getString(KEY_COOKIES, null)?.takeIf { it.isNotBlank() } ?: return
+        // v1 was plaintext and globally shared. Do not migrate it into every source:
+        // that would preserve the very cross-source credential leak this partitioning fixes.
+        // Users may need to sign in again after upgrading.
+        if (prefs.contains(LEGACY_KEY_COOKIES)) {
+            prefs.edit().remove(LEGACY_KEY_COOKIES).apply()
+        }
+        val encrypted = prefs.getString(KEY_COOKIES, null)?.takeIf { it.isNotBlank() } ?: return
+        val raw = runCatching { decrypt(encrypted) }.getOrNull() ?: return
         val stored = runCatching { SourceConfigs.json.decodeFromString<List<StoredCookie>>(raw) }.getOrNull()
             ?: return
         val now = System.currentTimeMillis()
@@ -180,15 +195,59 @@ class PersistentCookieJar(context: Context) : AppCookieJar {
             )
         }
         runCatching {
+            val encrypted = encrypt(SourceConfigs.json.encodeToString(stored))
             prefs.edit()
-                .putString(KEY_COOKIES, SourceConfigs.json.encodeToString(stored))
+                .putString(KEY_COOKIES, encrypted)
+                .remove(LEGACY_KEY_COOKIES)
                 .apply()
         }
     }
 
+    private fun encrypt(plainText: String): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        val encrypted = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
+        val combined = cipher.iv + encrypted
+        return Base64.encodeToString(combined, Base64.NO_WRAP)
+    }
+
+    private fun decrypt(encoded: String): String {
+        val combined = Base64.decode(encoded, Base64.NO_WRAP)
+        require(combined.size > GCM_IV_BYTES) { "Cookie 密文长度无效" }
+        val iv = combined.copyOfRange(0, GCM_IV_BYTES)
+        val encrypted = combined.copyOfRange(GCM_IV_BYTES, combined.size)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+        return String(cipher.doFinal(encrypted), Charsets.UTF_8)
+    }
+
+    private fun getOrCreateKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
+        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEY_STORE)
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true)
+                .setKeySize(256)
+                .build(),
+        )
+        return generator.generateKey()
+    }
+
     private companion object {
         const val PREFS_NAME = "site_cookies"
-        const val KEY_COOKIES = "cookies_v1"
+        const val KEY_COOKIES = "cookies_v2_encrypted"
+        const val LEGACY_KEY_COOKIES = "cookies_v1"
+        const val KEY_ALIAS = "tsundoku_source_cookie_key"
+        const val ANDROID_KEY_STORE = "AndroidKeyStore"
+        const val TRANSFORMATION = "AES/GCM/NoPadding"
+        const val GCM_IV_BYTES = 12
+        const val GCM_TAG_BITS = 128
         const val DEFAULT_SCOPE = 0L
         const val DEFAULT_IMPORT_TTL_MS = 30L * 24L * 60L * 60L * 1000L
     }
