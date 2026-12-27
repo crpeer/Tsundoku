@@ -19,6 +19,7 @@ import app.tsundoku.reader.domain.model.WebSourceConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.decodeFromString
+import java.util.concurrent.ConcurrentHashMap
 
 /** 管理已安装的来源，并按类型构造 [BookSource] 实例。 */
 class SourceManager(
@@ -26,6 +27,12 @@ class SourceManager(
     private val network: NetworkClient,
     private val legadoJsFactory: (NetworkClient) -> LegadoJs = { LegadoJs.Noop },
 ) {
+
+    private data class CachedLegadoRuntime(val config: String, val js: LegadoJs)
+
+    // Keep java.put/get state stable across repeated sourceById() builds, but
+    // recreate it whenever the source configuration changes.
+    private val legadoRuntimes = ConcurrentHashMap<Long, CachedLegadoRuntime>()
 
     val sources: Flow<List<BookSourceInfo>> =
         sourceDao.observeAll().map { list -> list.map { it.toModel() } }
@@ -38,9 +45,15 @@ class SourceManager(
 
     suspend fun add(info: BookSourceInfo): Long = sourceDao.insert(info.toEntity())
 
-    suspend fun update(info: BookSourceInfo) = sourceDao.update(info.toEntity())
+    suspend fun update(info: BookSourceInfo) {
+        legadoRuntimes.remove(info.id)
+        sourceDao.update(info.toEntity())
+    }
 
-    suspend fun delete(id: Long) = sourceDao.delete(id)
+    suspend fun delete(id: Long) {
+        legadoRuntimes.remove(id)
+        sourceDao.delete(id)
+    }
 
     suspend fun setEnabled(id: Long, enabled: Boolean) = sourceDao.setEnabled(id, enabled)
 
@@ -48,6 +61,16 @@ class SourceManager(
 
     suspend fun sourceById(id: Long): BookSource? =
         sourceDao.get(id)?.toModel()?.let { build(it) }
+
+    private fun legadoRuntime(info: BookSourceInfo, sourceNetwork: NetworkClient): LegadoJs {
+        return legadoRuntimes.compute(info.id) { _, cached ->
+            if (cached != null && cached.config == info.config) {
+                cached
+            } else {
+                CachedLegadoRuntime(info.config, legadoJsFactory(sourceNetwork))
+            }
+        }!!.js
+    }
 
     fun build(info: BookSourceInfo): BookSource? {
         // All remote adapters receive a source-scoped client. Network-level rate
@@ -63,7 +86,7 @@ class SourceManager(
                     info,
                     SourceConfigs.json.decodeFromString<LegadoSourceConfig>(info.config),
                     sourceNetwork,
-                    legadoJsFactory(sourceNetwork),
+                    legadoRuntime(info, sourceNetwork),
                 )
             }.getOrNull()
 
