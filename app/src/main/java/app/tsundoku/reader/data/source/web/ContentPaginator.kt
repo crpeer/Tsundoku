@@ -55,13 +55,19 @@ object ContentPaginator {
                 truncated = true
                 break
             }
-            if (!visited.add(current)) break // 循环
+            if (!visited.add(current)) {
+                errors += "正文分页出现循环地址：$current"
+                truncated = true
+                break
+            }
             if (!isSupportedScheme(current)) {
                 errors += "下一页地址不受支持：$current"
+                truncated = true
                 break
             }
             if (sameHostOnly && pages > 0 && !sameHost(firstUrl, current)) {
                 errors += "下一页不在同一站点：$current"
+                truncated = true
                 break
             }
 
@@ -71,10 +77,12 @@ object ContentPaginator {
                 throw cancelled
             } catch (error: Exception) {
                 errors += "第 ${pages + 1} 页加载失败：${error.message ?: error.javaClass.simpleName}"
+                truncated = true
                 break
             }
             if (pageHtml.isBlank()) {
                 errors += "第 ${pages + 1} 页内容为空"
+                truncated = true
                 break
             }
             val pageBytes = pageHtml.toByteArray(Charsets.UTF_8).size
@@ -90,15 +98,25 @@ object ContentPaginator {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                errors += "第 ${pages + 1} 页解析失败：${error.message}"
-                ParsedPage("", null)
+                errors += "第 ${pages + 1} 页解析失败：${error.message ?: error.javaClass.simpleName}"
+                truncated = true
+                break
             }
-            if (parsed.html.isNotBlank()) html.append(parsed.html)
+            if (parsed.html.isBlank()) {
+                errors += "第 ${pages + 1} 页未解析出正文内容"
+                truncated = true
+                break
+            }
+            html.append(parsed.html)
             pages++
 
             val next = parsed.nextUrl?.trim().orEmpty()
             if (next.isEmpty()) break
-            if (next == current) break
+            if (next == current) {
+                errors += "正文分页返回了当前页地址：$current"
+                truncated = true
+                break
+            }
             current = next
         }
 
