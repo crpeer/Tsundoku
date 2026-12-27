@@ -21,7 +21,7 @@ object SourceSwitchMapper {
         val newSize: Int,
     ) {
         fun mapIndex(oldIndex: Int): Int =
-            indexMap[oldIndex] ?: fallbackIndex(oldIndex, oldSize, newSize)
+            if (oldIndex < 0) -1 else indexMap[oldIndex] ?: fallbackIndex(oldIndex, oldSize, newSize)
     }
 
     fun build(
