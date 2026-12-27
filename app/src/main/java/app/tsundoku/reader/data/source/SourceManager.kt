@@ -65,9 +65,9 @@ class SourceManager(
         sourceDao.get(id)?.toModel()?.let { build(it) }
 
     /**
-     * A source's configured origin is the only private-network host implicitly trusted.
-     * Redirects and rule-generated requests to other private/reserved hosts are blocked
-     * by the source-scoped client's DNS policy.
+     * The configured origin scopes source cookies only. It does not grant private-network
+     * access: source-scoped clients reject private and reserved IP targets, including the
+     * configured origin, until an explicit user-controlled permission exists.
      */
     private fun configuredBaseUrl(info: BookSourceInfo): String? = runCatching {
         val root = SourceConfigs.json.parseToJsonElement(info.config).jsonObject
