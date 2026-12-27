@@ -365,7 +365,11 @@ class ReaderViewModel(
     suspend fun flushPosition() {
         // PDF pages are persisted by savePdfPage(); currentOffset belongs to the
         // HTML reader and would otherwise overwrite the PDF page index with zero.
-        if (book.value?.format == BookFormat.PDF) return
+        if (book.value?.format == BookFormat.PDF) {
+            container.awaitReaderProgress(bookId)
+            container.meta.sync(bookId)
+            return
+        }
         saveJob?.cancel()
         persistPosition(_index.value, currentOffset)
         container.meta.sync(bookId)
