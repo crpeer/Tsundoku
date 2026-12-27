@@ -285,11 +285,9 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun replaceBookReaderSettings(values: Map<Long, ReaderSettings>) {
+        // A backup may contain only a subset of the current library. Update the
+        // entries it knows about without deleting settings for other local books.
         context.settingsDataStore.edit { prefs ->
-            prefs.asMap().keys
-                .map { it.name }
-                .filter { it.startsWith(BOOK_SETTINGS_PREFIX) }
-                .forEach { prefs.remove(stringPreferencesKey(it)) }
             values.forEach { (bookId, settings) ->
                 prefs[bookReaderSettingsKey(bookId)] = SourceConfigs.json.encodeToString(settings)
             }
