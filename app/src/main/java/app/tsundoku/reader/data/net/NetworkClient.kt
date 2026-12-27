@@ -181,7 +181,9 @@ class NetworkClient(
         runBlocking { rateLimit(url) }
         val request = buildRequest(url, method, headers, body)
         val call = (if (includeCookies) client else cookieIsolatedClient).newCall(request)
-        call.timeout().timeout(8, TimeUnit.SECONDS)
+        // JS evaluation has a 3.2s hard deadline; keep blocking bridge I/O shorter
+        // so timed-out scripts cannot occupy both shared JS workers for 8 seconds.
+        call.timeout().timeout(2, TimeUnit.SECONDS)
         call.execute().use { response ->
             if (!response.isSuccessful) throw HttpStatusException(response.code, url)
             val responseBody = response.body ?: return ""
