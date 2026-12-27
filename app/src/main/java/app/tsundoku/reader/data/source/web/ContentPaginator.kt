@@ -112,8 +112,8 @@ object ContentPaginator {
     }
 
     fun sameHost(a: String, b: String): Boolean = runCatching {
-        val hostA = URI(a).host?.removePrefix("www.")?.lowercase()
-        val hostB = URI(b).host?.removePrefix("www.")?.lowercase()
+        val hostA = URI(a).host?.lowercase()
+        val hostB = URI(b).host?.lowercase()
         hostA != null && hostA == hostB
     }.getOrDefault(false)
 
