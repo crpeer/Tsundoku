@@ -1,5 +1,7 @@
 package app.tsundoku.reader.data.repo
 
+import app.tsundoku.reader.data.local.AnnotationDao
+import app.tsundoku.reader.data.local.BookmarkDao
 import app.tsundoku.reader.data.local.BookDao
 import app.tsundoku.reader.data.local.BookEntity
 import app.tsundoku.reader.data.local.ChapterDao
@@ -17,6 +19,8 @@ import kotlinx.coroutines.flow.map
 class LibraryRepository(
     private val bookDao: BookDao,
     private val chapterDao: ChapterDao,
+    private val annotationDao: AnnotationDao? = null,
+    private val bookmarkDao: BookmarkDao? = null,
     /** 事务执行器：由 AppContainer 注入 Room 的 withTransaction。 */
     private val transaction: suspend (suspend () -> Unit) -> Unit = { block -> block() },
 ) {
@@ -89,6 +93,26 @@ class LibraryRepository(
                 index = merged.progressIndex,
                 offset = book.lastPositionOffset,
             )
+            // Keep user annotations/bookmarks attached to the same matched chapter
+            // when the remote table inserts, removes, or reorders chapters.
+            annotationDao?.getForBook(bookId)?.forEach { item ->
+                val newIndex = merged.indexMapping[item.chapterIndex] ?: return@forEach
+                if (newIndex != item.chapterIndex) {
+                    annotationDao.update(item.copy(
+                        chapterIndex = newIndex,
+                        chapterTitle = merged.chapters.getOrNull(newIndex)?.title ?: item.chapterTitle,
+                    ))
+                }
+            }
+            bookmarkDao?.getForBook(bookId)?.forEach { item ->
+                val newIndex = merged.indexMapping[item.chapterIndex] ?: return@forEach
+                if (newIndex != item.chapterIndex) {
+                    bookmarkDao.update(item.copy(
+                        chapterIndex = newIndex,
+                        chapterTitle = merged.chapters.getOrNull(newIndex)?.title ?: item.chapterTitle,
+                    ))
+                }
+            }
         }
         return merged
     }
