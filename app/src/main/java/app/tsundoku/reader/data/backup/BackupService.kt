@@ -16,6 +16,7 @@ import app.tsundoku.reader.data.storage.MetadataSyncer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 
 /**
@@ -107,7 +108,11 @@ class BackupService(
                         idx = chapter.idx,
                         title = chapter.title,
                         url = chapter.url,
-                        content = chapter.content,
+                        // EPUB chapter content stores an extracted absolute path.
+                        // Never restore a stale path as if it were chapter HTML.
+                        content = chapter.content?.takeIf { content ->
+                            !looksLikeLocalPath(content) || File(content).exists()
+                        },
                         read = chapter.read,
                         updatedAt = chapter.updatedAt,
                     )
@@ -208,14 +213,19 @@ class BackupService(
                 } else {
                     null
                 }
+            // A backup does not contain original local book files. If its absolute
+            // paths belong to another device, retain a valid local copy already present
+            // in this installation rather than replacing it with a dead path.
+            val restoredUrl = preserveExistingLocalPath(backup.url, match?.url)
+            val restoredCoverPath = backup.coverPath?.let { preserveExistingLocalPath(it, match?.coverPath) }
             val entity = BookEntity(
                 id = match?.id ?: 0,
                 title = backup.title,
                 author = backup.author,
-                coverPath = backup.coverPath,
+                coverPath = restoredCoverPath,
                 coverUrl = backup.coverUrl,
                 sourceId = sourceId,
-                url = backup.url,
+                url = restoredUrl,
                 description = backup.description,
                 format = backup.format,
                 inLibrary = backup.inLibrary,
@@ -293,6 +303,14 @@ class BackupService(
         }
         return restoredIds
     }
+
+    private fun preserveExistingLocalPath(backupPath: String, currentPath: String?): String {
+        if (!looksLikeLocalPath(backupPath) || File(backupPath).exists()) return backupPath
+        return currentPath?.takeIf { looksLikeLocalPath(it) && File(it).exists() } ?: backupPath
+    }
+
+    private fun looksLikeLocalPath(value: String): Boolean =
+        value.startsWith("/") || value.startsWith("file://")
 
     private fun BackupPayload.toSummary(): BackupSummary = BackupSummary(
         sources = sources.size,
