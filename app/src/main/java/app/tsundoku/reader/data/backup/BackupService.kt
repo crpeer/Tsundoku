@@ -55,6 +55,7 @@ class BackupService(
         }
         payload.settings?.let { settings.replaceReaderSettings(it) }
         settings.replaceBookReaderSettings(
+            restoredBookIds.values.toSet(),
             payload.bookSettings.mapNotNull { (oldBookId, value) ->
                 restoredBookIds[oldBookId]?.let { it to value }
             }.toMap(),
