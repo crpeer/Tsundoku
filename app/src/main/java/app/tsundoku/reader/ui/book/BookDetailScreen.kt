@@ -64,7 +64,7 @@ import app.tsundoku.reader.di.AppContainer
 import app.tsundoku.reader.domain.model.Book
 import app.tsundoku.reader.domain.model.BookDetails
 import app.tsundoku.reader.domain.model.BookFormat
-import app.tsundoku.reader.domain.model.Chapter
+import app.tsundoku.reader.domain.model.ChapterSummary
 import app.tsundoku.reader.domain.model.ReadingStatus
 import app.tsundoku.reader.domain.model.SourceType
 import app.tsundoku.reader.ui.common.CoverImage
@@ -99,7 +99,7 @@ class BookDetailViewModel(
         val loading: Boolean = true,
         val loadingStage: String? = null,
         val book: Book? = null,
-        val chapters: List<Chapter> = emptyList(),
+        val chapters: List<ChapterSummary> = emptyList(),
         val details: BookDetails? = null,
         val error: String? = null,
         val sourceName: String? = null,
@@ -138,7 +138,7 @@ class BookDetailViewModel(
             }
         }
         viewModelScope.launch {
-            container.library.chapters(targetId).collect { chapters ->
+            container.library.chapterSummaries(targetId).collect { chapters ->
                 _state.update { it.copy(chapters = chapters) }
             }
         }
@@ -195,13 +195,12 @@ class BookDetailViewModel(
                     loadingStage = null,
                     details = details,
                     chapters = chapterItems.map { item ->
-                        Chapter(
+                        ChapterSummary(
                             id = 0,
-                            bookId = 0,
                             index = item.index,
                             title = item.title,
                             url = item.url,
-                            content = null,
+                            cached = false,
                             read = false,
                         )
                     },
@@ -273,7 +272,7 @@ class BookDetailViewModel(
                 return@launch
             }
             val addedBook = runCatching { container.library.bookOnce(id) }.getOrNull()
-            val addedChapters = runCatching { container.library.chaptersOnce(id) }.getOrNull()
+            val addedChapters = runCatching { container.library.chapterSummariesOnce(id) }.getOrNull()
             observeLibraryBook(id)
             _state.update {
                 it.copy(
@@ -325,6 +324,7 @@ class BookDetailViewModel(
     fun delete() {
         val id = _state.value.book?.id ?: _state.value.addedBookId ?: return
         viewModelScope.launch {
+            container.cache.cancelAndWait(id)
             container.library.delete(id)
             _state.update {
                 it.copy(
@@ -388,6 +388,7 @@ fun BookDetailScreen(
     onBack: () -> Unit,
     onRead: (Long, Int) -> Unit,
     onSwitchSource: (Long) -> Unit = {},
+    onManageCache: (Long) -> Unit = {},
 ) {
     val viewModel = appViewModel { BookDetailViewModel(it, bookId, remote) }
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -516,6 +517,22 @@ fun BookDetailScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+
+            if (book != null && book.sourceId != Book.LOCAL_SOURCE_ID && state.chapters.isNotEmpty()) {
+                item {
+                    OutlinedButton(
+                        onClick = { onManageCache(book.id) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                    ) {
+                        Icon(Icons.Outlined.Download, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        val cached = state.chapters.count { it.cached }
+                        Text("离线缓存 · 已缓存 $cached / ${state.chapters.size} 章")
                     }
                 }
             }

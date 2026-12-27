@@ -115,7 +115,7 @@ import app.tsundoku.reader.data.storage.BookStorage
 import app.tsundoku.reader.di.AppContainer
 import app.tsundoku.reader.domain.model.Book
 import app.tsundoku.reader.domain.model.BookFormat
-import app.tsundoku.reader.domain.model.Chapter
+import app.tsundoku.reader.domain.model.ChapterSummary
 import app.tsundoku.reader.ui.common.appViewModel
 import app.tsundoku.reader.ui.theme.applySystemBarColors
 import app.tsundoku.reader.ui.theme.findActivity
@@ -200,7 +200,7 @@ class ReaderViewModel(
     val book: StateFlow<Book?> = container.library.book(bookId)
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    val chapters: StateFlow<List<Chapter>> = container.library.chapters(bookId)
+    val chapters: StateFlow<List<ChapterSummary>> = container.library.chapterSummaries(bookId)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val globalSettings = container.settings.readerSettings
@@ -697,7 +697,11 @@ class ReaderViewModel(
                 _content.value = ChapterContent.Failure("找不到这本书")
                 return@launch
             }
-            val chapter = chapters.value.getOrNull(index) ?: run {
+            val summary = chapters.value.getOrNull(index) ?: run {
+                _content.value = ChapterContent.Failure("章节不存在（第 ${index + 1} 章）")
+                return@launch
+            }
+            val chapter = container.library.chapterAt(current.id, index) ?: run {
                 _content.value = ChapterContent.Failure("章节不存在（第 ${index + 1} 章）")
                 return@launch
             }
@@ -728,13 +732,13 @@ class ReaderViewModel(
             } else {
                 runCatching { container.sources.sourceById(current.sourceId) }.getOrNull()
             }
-            if (source == null || chapter.url.isBlank()) {
+            if (source == null || summary.url.isBlank()) {
                 _content.value = ChapterContent.Failure(
                     "无法获取正文：来源不可用或章节缺少地址。\n可以在「详情 → 更新目录」后重试。",
                 )
                 return@launch
             }
-            val html = runCatching { withContext(Dispatchers.IO) { source.content(chapter.url) } }
+            val html = runCatching { withContext(Dispatchers.IO) { source.content(summary.url) } }
                 .onFailure { _message.value = "加载失败：${it.message}" }
                 .getOrNull()
             if (html.isNullOrBlank()) {
@@ -751,8 +755,9 @@ class ReaderViewModel(
     private fun prefetchNext(chapterIndex: Int) {
         val current = book.value ?: return
         if (current.sourceId == Book.LOCAL_SOURCE_ID) return
+        if (container.cache.isRunningFor(current.id)) return
         val next = chapters.value.getOrNull(chapterIndex + 1) ?: return
-        if (next.url.isBlank() || !next.content.isNullOrBlank()) return
+        if (next.url.isBlank() || next.cached) return
         prefetchJob?.cancel()
         val bookId = current.id
         prefetchJob = viewModelScope.launch {

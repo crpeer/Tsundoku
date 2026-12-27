@@ -28,6 +28,13 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+/** 下载响应的附加信息，用于判断文件名和书籍格式。 */
+data class DownloadMetadata(
+    val finalUrl: String,
+    val contentType: String?,
+    val contentDisposition: String?,
+)
+
 /**
  * 支持协程取消的 HTTP 客户端：带 UA、Cookie、同域限速、重试和自动补全编码。
  *
@@ -143,6 +150,7 @@ class NetworkClient(
         headers: Map<String, String> = emptyMap(),
         onProgress: ((Long, Long) -> Unit)? = null,
         retries: Int = DEFAULT_RETRIES,
+        onMetadata: ((DownloadMetadata) -> Unit)? = null,
     ): File = withRetry(retries) {
         val request = Request.Builder()
             .url(url)
@@ -150,7 +158,7 @@ class NetworkClient(
             .apply { headers.forEach { (k, v) -> header(k, v) } }
             .build()
         rateLimit(url)
-        awaitDownload(request, dest, onProgress)
+        awaitDownload(request, dest, onProgress, onMetadata)
     }
 
     private suspend fun <T> withRetry(retries: Int, block: suspend () -> T): T {
@@ -231,6 +239,7 @@ class NetworkClient(
         request: Request,
         dest: File,
         onProgress: ((Long, Long) -> Unit)?,
+        onMetadata: ((DownloadMetadata) -> Unit)?,
     ): File = suspendCancellableCoroutine { cont ->
         val call = client.newCall(request)
         cont.invokeOnCancellation {
@@ -254,6 +263,13 @@ class NetworkClient(
                         if (!it.isSuccessful) {
                             throw HttpStatusException(it.code, request.url.toString())
                         }
+                        onMetadata?.invoke(
+                            DownloadMetadata(
+                                finalUrl = it.request.url.toString(),
+                                contentType = it.header("Content-Type"),
+                                contentDisposition = it.header("Content-Disposition"),
+                            ),
+                        )
                         val body = it.body ?: throw IOException("Empty body: ${request.url}")
                         val total = body.contentLength()
                         if (total > MAX_DOWNLOAD_BYTES) {

@@ -34,6 +34,8 @@ import app.tsundoku.reader.ui.book.RemoteBook
 import app.tsundoku.reader.ui.book.SourceSwitchScreen
 import app.tsundoku.reader.ui.browse.BrowseScreen
 import app.tsundoku.reader.ui.browse.SourceBrowseScreen
+import app.tsundoku.reader.ui.cache.OfflineCacheScreen
+import app.tsundoku.reader.ui.importbook.ImportUrlScreen
 import app.tsundoku.reader.ui.library.LibraryScreen
 import app.tsundoku.reader.ui.more.AddSourceScreen
 import app.tsundoku.reader.ui.more.ImportLegadoScreen
@@ -60,6 +62,8 @@ object Routes {
     const val SOURCE_LOGIN = "source_login/{sourceId}"
     const val ADD_SOURCE = "add_source"
     const val IMPORT_LEGADO = "import_legado"
+    const val IMPORT_URL = "import_url"
+    const val CACHE = "cache?bookId={bookId}"
     const val REMOTE = "remote?sourceId={sourceId}&url={url}&title={title}&cover={cover}&author={author}"
 
     fun book(id: Long) = "book/$id"
@@ -73,6 +77,8 @@ object Routes {
         "source_diagnose/$sourceId?name=${Uri.encode(name)}"
 
     fun sourceLogin(sourceId: Long) = "source_login/$sourceId"
+
+    fun cache(bookId: Long? = null) = "cache?bookId=${bookId ?: -1L}"
 
     fun remote(sourceId: Long, url: String, title: String, cover: String?, author: String?) =
         "remote?sourceId=$sourceId" +
@@ -162,6 +168,7 @@ fun AppRoot(
                 LibraryScreen(
                     onOpenReader = { navController.navigate(Routes.reader(it)) },
                     onOpenBook = { navController.navigate(Routes.book(it)) },
+                    onImportUrl = { navController.navigate(Routes.IMPORT_URL) },
                 )
             }
 
@@ -188,11 +195,41 @@ fun AppRoot(
                     onManageSources = { navController.navigate(Routes.SOURCE_MANAGE) },
                     onOpenLibrary = { navController.navigate(Routes.LIBRARY) },
                     onImportLegado = { navController.navigate(Routes.IMPORT_LEGADO) },
+                    onImportUrl = { navController.navigate(Routes.IMPORT_URL) },
+                    onManageCache = { navController.navigate(Routes.cache()) },
                 )
             }
 
             composable(Routes.IMPORT_LEGADO) {
                 ImportLegadoScreen(onBack = { navController.popBackStack() })
+            }
+
+            composable(Routes.IMPORT_URL) {
+                ImportUrlScreen(
+                    onBack = { navController.popBackStack() },
+                    onImported = { bookId ->
+                        navController.navigate(Routes.reader(bookId)) {
+                            popUpTo(Routes.IMPORT_URL) { inclusive = true }
+                        }
+                    },
+                )
+            }
+
+            composable(
+                route = Routes.CACHE,
+                arguments = listOf(
+                    navArgument("bookId") {
+                        type = NavType.LongType
+                        defaultValue = -1L
+                    },
+                ),
+            ) { entry ->
+                OfflineCacheScreen(
+                    bookId = entry.arguments?.getLong("bookId") ?: -1L,
+                    onBack = { navController.popBackStack() },
+                    onOpenBook = { navController.navigate(Routes.cache(it)) },
+                    onOpenChapter = { id, chapter -> navController.navigate(Routes.reader(id, chapter)) },
+                )
             }
 
             composable(
@@ -206,6 +243,7 @@ fun AppRoot(
                     onBack = { navController.popBackStack() },
                     onRead = { id, chapter -> navController.navigate(Routes.reader(id, chapter)) },
                     onSwitchSource = { id -> navController.navigate(Routes.sourceSwitch(id)) },
+                    onManageCache = { id -> navController.navigate(Routes.cache(id)) },
                 )
             }
 
@@ -243,6 +281,7 @@ fun AppRoot(
                     ),
                     onBack = { navController.popBackStack() },
                     onRead = { id, chapter -> navController.navigate(Routes.reader(id, chapter)) },
+                    onManageCache = { id -> navController.navigate(Routes.cache(id)) },
                 )
             }
 

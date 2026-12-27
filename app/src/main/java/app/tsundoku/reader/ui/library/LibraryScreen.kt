@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,7 +29,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -144,6 +147,7 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
 
     fun remove(book: Book, keepMeta: Boolean) {
         viewModelScope.launch {
+            container.cache.cancelAndWait(book.id)
             if (keepMeta) container.meta.keepFor(book) else container.meta.discardFor(book)
             container.library.delete(book.id)
             message.value = if (keepMeta) {
@@ -191,6 +195,7 @@ enum class LibrarySort(val label: String) {
 fun LibraryScreen(
     onOpenReader: (Long) -> Unit,
     onOpenBook: (Long) -> Unit,
+    onImportUrl: () -> Unit,
 ) {
     val viewModel = appViewModel { LibraryViewModel(it) }
     val books by viewModel.books.collectAsStateWithLifecycle()
@@ -207,6 +212,7 @@ fun LibraryScreen(
     var menuBook by remember { mutableStateOf<Book?>(null) }
     var pendingDelete by remember { mutableStateOf<Book?>(null) }
     var coverTarget by remember { mutableStateOf<Book?>(null) }
+    var showImportSheet by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -239,16 +245,7 @@ fun LibraryScreen(
                             Icon(Icons.Outlined.Search, contentDescription = "搜索")
                         }
                         IconButton(
-                            onClick = {
-                                picker.launch(
-                                    arrayOf(
-                                        "application/epub+zip",
-                                        "text/plain",
-                                        "application/pdf",
-                                        "application/octet-stream",
-                                    ),
-                                )
-                            },
+                            onClick = { showImportSheet = true },
                         ) {
                             Icon(Icons.Outlined.Add, contentDescription = "导入书籍")
                         }
@@ -344,7 +341,7 @@ fun LibraryScreen(
                     } else {
                         "导入 EPUB / TXT / PDF，或者从「发现」里添加一个来源"
                     },
-                    actionLabel = if (hasFilters) "清除筛选" else "导入本地文件",
+                    actionLabel = if (hasFilters) "清除筛选" else "导入书籍",
                     onAction = if (hasFilters) {
                         {
                             keyword = ""
@@ -352,9 +349,7 @@ fun LibraryScreen(
                         }
                     } else {
                         {
-                            picker.launch(
-                                arrayOf("application/epub+zip", "text/plain", "application/pdf"),
-                            )
+                            showImportSheet = true
                         }
                     },
                 )
@@ -376,6 +371,43 @@ fun LibraryScreen(
                     onLongClick = { menuBook = book },
                 )
             }
+        }
+    }
+
+    if (showImportSheet) {
+        ModalBottomSheet(onDismissRequest = { showImportSheet = false }) {
+            Text(
+                "导入书籍",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            )
+            ListItem(
+                leadingContent = { Icon(Icons.Outlined.UploadFile, contentDescription = null) },
+                headlineContent = { Text("从本地文件导入") },
+                supportingContent = { Text("选择设备里的 EPUB / TXT / PDF 文件") },
+                modifier = Modifier.clickable {
+                    showImportSheet = false
+                    picker.launch(
+                        arrayOf(
+                            "application/epub+zip",
+                            "text/plain",
+                            "application/pdf",
+                            "application/octet-stream",
+                        ),
+                    )
+                },
+            )
+            ListItem(
+                leadingContent = { Icon(Icons.Outlined.Link, contentDescription = null) },
+                headlineContent = { Text("从网址导入") },
+                supportingContent = { Text("下载 EPUB / TXT / PDF 文件直链并加入书架") },
+                modifier = Modifier.clickable {
+                    showImportSheet = false
+                    onImportUrl()
+                },
+            )
+            Spacer(Modifier.height(24.dp))
         }
     }
 

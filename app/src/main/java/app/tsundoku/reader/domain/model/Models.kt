@@ -107,6 +107,24 @@ data class Chapter(
     val read: Boolean,
 )
 
+/** 章节列表 / 缓存管理使用的轻量信息，不携带可能很大的正文。 */
+data class ChapterSummary(
+    val id: Long,
+    val index: Int,
+    val title: String,
+    val url: String,
+    val cached: Boolean,
+    val read: Boolean,
+)
+
+/** 离线缓存总览：只统计需要缓存的远端书籍。 */
+data class BookCacheSummary(
+    val bookId: Long,
+    val title: String,
+    val totalChapters: Int,
+    val cachedChapters: Int,
+)
+
 /** 来源信息（持久化在 sources 表）。 */
 data class BookSourceInfo(
     val id: Long,

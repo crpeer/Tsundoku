@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import app.tsundoku.reader.data.local.BookEntity
 import app.tsundoku.reader.data.local.ChapterEntity
 import app.tsundoku.reader.data.net.NetworkClient
+import app.tsundoku.reader.data.net.DownloadMetadata
 import app.tsundoku.reader.data.repo.LibraryRepository
 import app.tsundoku.reader.data.storage.BookLocation
 import app.tsundoku.reader.data.storage.BookStorage
@@ -17,6 +18,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * 把外部文件（SAF / 下载）转化成书库记录。
@@ -64,6 +67,36 @@ class BookImporter(
         }
         syncer.sync(bookId)
         bookId
+    }
+
+    /** 直接下载 EPUB / TXT / PDF 直链并导入书架；只接受 HTTP(S) URL。 */
+    suspend fun importUrl(
+        url: String,
+        onProgress: ((Long, Long) -> Unit)? = null,
+        onStage: ((String) -> Unit)? = null,
+    ): Long = withContext(Dispatchers.IO) {
+        val cleaned = url.trim()
+        val parsed = cleaned.toHttpUrlOrNull()
+            ?: throw IOException("请输入有效的 HTTP / HTTPS 网址")
+        if (parsed.scheme != "http" && parsed.scheme != "https") {
+            throw IOException("只支持 HTTP / HTTPS 网址")
+        }
+        val temp = File(context.cacheDir, "url-import-${UUID.randomUUID()}.download")
+        val metadata = AtomicReference<DownloadMetadata?>(null)
+        try {
+            onStage?.invoke("正在下载…")
+            network.download(
+                url = cleaned,
+                dest = temp,
+                onProgress = onProgress,
+                onMetadata = { metadata.set(it) },
+            )
+            onStage?.invoke("正在识别并导入…")
+            val fileName = UrlBookFileHelper.resolveFileName(temp, metadata.get(), cleaned)
+            importFile(temp, fileName)
+        } finally {
+            temp.delete()
+        }
     }
 
     /** OPDS 等远端书籍：下载到本地后按格式导入。 */
