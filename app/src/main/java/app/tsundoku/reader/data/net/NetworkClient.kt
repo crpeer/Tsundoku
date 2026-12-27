@@ -10,6 +10,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Cookie
 import okhttp3.CookieJar
+import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType
@@ -21,6 +22,10 @@ import okhttp3.Response
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.net.UnknownHostException
 import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -38,13 +43,51 @@ class NetworkClient(
     private val minHostIntervalMs: Long = 150L,
     private val cookieJar: CookieJar = MemoryCookieJar(),
     private val cookieScopeId: Long? = null,
+    private val trustedPrivateHost: String? = null,
 ) {
 
     private val hostGates = ConcurrentHashMap<String, HostGate>()
 
     /** Creates a client whose CookieJar reads and writes only this source's partition. */
-    fun forSource(sourceId: Long): NetworkClient =
-        NetworkClient(minHostIntervalMs, cookieJar, sourceId)
+    fun forSource(sourceId: Long, configuredBaseUrl: String? = null): NetworkClient {
+        val trustedHost = runCatching {
+            configuredBaseUrl?.toHttpUrlOrNull()?.host?.lowercase()
+        }.getOrNull()
+        return NetworkClient(minHostIntervalMs, cookieJar, sourceId, trustedHost)
+    }
+
+    private val sourceDns = Dns { hostname ->
+        val addresses = Dns.SYSTEM.lookup(hostname)
+        if (hostname.lowercase() != trustedPrivateHost && addresses.any(::isNonPublicAddress)) {
+            throw UnknownHostException("书源请求被安全策略拦截：目标主机解析到本地或保留地址")
+        }
+        addresses
+    }
+
+    private fun isNonPublicAddress(address: InetAddress): Boolean {
+        if (address.isAnyLocalAddress || address.isLoopbackAddress ||
+            address.isLinkLocalAddress || address.isSiteLocalAddress ||
+            address.isMulticastAddress
+        ) return true
+        val bytes = address.address
+        if (address is Inet4Address) {
+            val first = bytes[0].toInt() and 0xff
+            val second = bytes[1].toInt() and 0xff
+            return first == 0 || first == 10 || first == 127 ||
+                (first == 100 && second in 64..127) ||
+                (first == 169 && second == 254) ||
+                (first == 172 && second in 16..31) ||
+                (first == 192 && second == 0) ||
+                (first == 192 && second == 168) ||
+                (first == 198 && second in 18..19) ||
+                first >= 224
+        }
+        if (address is Inet6Address) {
+            val first = bytes[0].toInt() and 0xff
+            return (first and 0xfe) == 0xfc // IPv6 unique-local fc00::/7
+        }
+        return false
+    }
 
     private val scopedCookieJar = object : CookieJar {
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
@@ -72,6 +115,7 @@ class NetworkClient(
         .writeTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
+        .dns(sourceDns)
         .cookieJar(scopedCookieJar)
         .build()
 
